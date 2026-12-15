@@ -28,7 +28,7 @@
 
 #define WAIT_LEN 2048
 
-void diskCloseRW();
+void diskCloseRW(void);
 
 extern u8 bi_card_type;
 u32 disk_addr;
@@ -114,7 +114,7 @@ u8 diskCmdFast(u8 cmd, u32 arg) {
     return resp;
 }
 
-u8 diskInit() {
+u8 diskInit(void) {
 
     u16 i;
     u8 cmd;
@@ -245,7 +245,6 @@ u8 diskReadToRam(u32 sd_addr, void *dst, u16 slen) {
         disk_addr = sd_addr;
     }
 
-    if (resp)return resp;
     disk_addr += slen;
 
     resp = bi_spi_to_ram(dst, slen);
@@ -265,7 +264,6 @@ u8 diskReadToRom(u32 sd_addr, void *dst, u16 slen) {
         disk_addr = sd_addr;
     }
 
-    if (resp)return resp;
     disk_addr += slen;
 
     resp = bi_spi_to_rom(dst, slen);
@@ -275,11 +273,11 @@ u8 diskReadToRom(u32 sd_addr, void *dst, u16 slen) {
 
 }
 
-void diskCloseRW() {
-    if (disk_addr == ~0)return;
+void diskCloseRW(void) {
+    if (disk_addr == 0xFFFFFFFFUL)return;
     bi_ss_off();
     diskCmdFast(CMD12, 0);
-    disk_addr = ~0;
+    disk_addr = 0xFFFFFFFFUL;
 }
 
 u8 diskOpenWrite(u32 saddr) {

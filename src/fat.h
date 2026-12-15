@@ -33,7 +33,7 @@ typedef struct {
 
 } File;
 
-u8 fat_init();
+u8 fat_init(void);
 u8 fat_load_dir(u32 entry);
 u8 fat_get_full_record(u32 hdr_entry, FatFullRecord *rec);
 u8 fat_open_file(FatFullRecord *rec, u16 wr_slen);

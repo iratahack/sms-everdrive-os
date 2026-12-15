@@ -16,20 +16,20 @@
 void gSetPal(u16 pal);
 void gSetPlan(u16 plan);
 void gCleanPlan(u16 plan);
-void sysInitZ80();
+void sysInitZ80(void);
 //******************************************************************************
 
 
-void sysInit();
-void gSetSGpal();
-void sysJoyWait();
-u16 sysJoyRead();
+void sysInit(void);
+void gSetSGpal(void);
+void sysJoyWait(void);
+u16 sysJoyRead(void);
 
-void gVsync();
+void gVsync(void) ASM_ABI;
 void gSetFont(u8 *ptr);
-void gRepaint();
+void gRepaint(void) ASM_ABI;
 
-void gCleanScreen();
+void gCleanScreen(void);
 void gFillRect(u16 data, u8 x, u8 y, u8 w, u8 h);
 void gDrawString(u8 *str, u8 x, u8 y);
 void gAppendString(u8 *str);
@@ -50,19 +50,19 @@ void gDrawNum(u32 num, u8 x, u8 y);
 void gCopyActiveToRam(u16 *buff);
 void gCopyRamToBack(u16 *buff);
 void gDrawCursor(u8 *str, u16 x, u16 y);
-u8 gScreenW();
-u8 gScreenH();
+u8 gScreenW(void);
+u8 gScreenH(void);
 
 void guiPrintError(u8 code);
 u8 guiDrawBrowser(u8 full_repaint, u16 selector);
 u8 guiDrawMenu(u8 *str[], u16 def_select);
 void guiDrawForm(u16 x, u16 y, u16 w, u16 h);
 u8 guiHexView(FatFullRecord *rec);
-u8 guiGetMaxRows();
+u8 guiGetMaxRows(void);
 
 u8 sysGetRomRegion(u8 *rom_hdr);
-void sysMemSet(void *dst, u8 val, u16 len);
-void sysMemCopy(u8 *src, u8 *dst, u16 len);
+void sysMemSet(void *dst, u8 val, u16 len) ASM_ABI;
+void sysMemCopy(u8 *src, u8 *dst, u16 len) ASM_ABI;
 
 
 extern u16 joy;

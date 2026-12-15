@@ -11,16 +11,16 @@
 #include "types.h"
 #include "fat.h"
 
-u8 osInit();
-void osUsbListener();
+u8 osInit(void);
+void osUsbListener(void);
 u8 osFileMenu(FatFullRecord *rec);
 void *osMallocRam(u16 size);
 void osReleaseRam(u16 size);
-u8 osStartGame();
-u8 osMainMenu();
-u8 osExitBrowser();
-u16 osGetDate();
-u16 osGetTime();
+u8 osStartGame(void);
+u8 osMainMenu(void);
+u8 osExitBrowser(void);
+u16 osGetDate(void);
+u16 osGetTime(void);
 
 
 #ifdef CART_MSED

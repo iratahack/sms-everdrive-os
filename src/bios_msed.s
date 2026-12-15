@@ -25,6 +25,11 @@
 .globl _os_ver
 _os_ver:
 .db 9
+.area	_HOME
+.area	_INITIALIZER
+.area	_DATA
+.area	_INITIALIZED
+.area	_CODE
 
 
 
@@ -37,10 +42,42 @@ VDP_CRAM = 0b11000000
 .globl	_main
 .globl _cart_3e
 
+.globl s__DATA
+.globl l__DATA
+.globl s__INITIALIZED
+.globl s__INITIALIZER
+.globl l__INITIALIZER
+
+; No crt0 is linked (--no-std-crt0), so do what its gsinit would do:
+; clear _DATA and copy the initial values of initialized globals into RAM.
 sms_rst:
     di
     ld sp, #0xDFF0
-    ld a, (0xc000)
+    ld a, (0xc000)          ; must be read before _DATA is cleared
+    push af                 ; keep it on the stack (outside _DATA)
+
+    ld bc, #l__DATA
+    ld a, b
+    or a, c
+    jr z, 2$
+    ld hl, #s__DATA
+    ld de, #s__DATA + 1
+    ld (hl), #0
+    dec bc
+    ld a, b
+    or a, c
+    jr z, 2$
+    ldir
+2$:
+    ld bc, #l__INITIALIZER
+    ld a, b
+    or a, c
+    jr z, 3$
+    ld de, #s__INITIALIZED
+    ld hl, #s__INITIALIZER
+    ldir
+3$:
+    pop af
     ld (_cart_3e), a
     jp _main
 
@@ -50,6 +87,9 @@ REG_KEY = 0xfff9
 REG_BNK_CFG0 = 0xfffa
 REG_BNK_CFG1 = 0xfffb
 REG_BNK_CFG2 = 0xfffc
+
+; size of the RAM buffer _spi_to_rom_code, must match os_msed.c
+SPIROM_BUF = 128
 
 REG_SPI = 0x7f00
 REG_STATE = 0x7f01
@@ -83,6 +123,7 @@ BCFG_RAM_NROM = 8
 .globl _bi_spi_speed_on
 .globl _bi_spi_to_ram
 .globl _bi_flash_erase
+.globl _bi_flash_probe
 .globl _bi_usb_rd_busy
 .globl _bi_usb_wr_busy
 .globl _bi_usb_rd_byte
@@ -98,6 +139,7 @@ BCFG_RAM_NROM = 8
 .globl _bi_usb_to_rom
 
 .globl _flash_erase_code
+.globl _flash_probe_code
 .globl _spi_to_rom_code
 .globl _usb_to_rom_code
 
@@ -122,9 +164,14 @@ _bi_init:
     ld bc, #128
     ldir
 
+    ld hl, #bi_flash_probe_code
+    ld de, #_flash_probe_code
+    ld bc, #256
+    ldir
+
     ld hl, #bi_spi_to_rom_code
     ld de, #_spi_to_rom_code
-    ld bc, #128
+    ld bc, #SPIROM_BUF
     ldir
 
     ld hl, #bi_usb_to_rom_code
@@ -348,6 +395,130 @@ bi_flash_erase_code:
     pop ix
     ret
 
+;void bi_flash_probe(u8 *buf);
+; Read only probe of the flash chip, writes 224 bytes to buf:
+;   buf[0..15]     autoselect (manufacturer / device id), commands at 0xaaa/0x555
+;   buf[16..111]   CFI query bytes 0x00-0x5f, entered with byte mode address 0xaa
+;   buf[112..207]  CFI query bytes 0x00-0x5f, entered with address 0x55
+;   buf[208..223]  autoselect, commands at 0x5555/0x2aaa
+; Only command writes are done, no flash content is changed.
+; The code runs from RAM because the chip does not return array data while it
+; is in autoselect / CFI mode. Only relative jumps may be used in it (it is
+; copied to RAM, absolute jumps would go back to the flash copy).
+; Every command write is followed by a wait for the CPLD rom busy flag.
+_bi_flash_probe:
+    push ix
+    ld  ix,#0
+    add ix,sp
+
+    ld e, 4(ix)
+    ld d, 5(ix)
+
+    ld a, #0
+    ld (0xffff), a
+
+    jp _flash_probe_code
+bi_flash_probe_code:
+;autoselect, 0xaaa / 0x555
+    ld a, #0xaa
+    ld (0x8aaa), a
+1$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 1$
+    ld a, #0x55
+    ld (0x8555), a
+2$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 2$
+    ld a, #0x90
+    ld (0x8aaa), a
+3$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 3$
+    ld hl, #0x8000
+    ld bc, #16
+    ldir
+    ld a, #0xf0
+    ld (0x8000), a
+4$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 4$
+;cfi query, byte mode address
+    ld a, #0x98
+    ld (0x80aa), a
+5$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 5$
+    ld hl, #0x8000
+    ld bc, #96
+    ldir
+    ld a, #0xf0
+    ld (0x8000), a
+6$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 6$
+;cfi query, x8 address
+    ld a, #0x98
+    ld (0x8055), a
+7$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 7$
+    ld hl, #0x8000
+    ld bc, #96
+    ldir
+    ld a, #0xf0
+    ld (0x8000), a
+8$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 8$
+;autoselect, 0x5555 / 0x2aaa (bank 1 offset 0x1555, bank 0 offset 0x2aaa)
+    ld a, #1
+    ld (0xffff), a
+    ld a, #0xaa
+    ld (0x9555), a
+9$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 9$
+    ld a, #0
+    ld (0xffff), a
+    ld a, #0x55
+    ld (0xaaaa), a
+10$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 10$
+    ld a, #1
+    ld (0xffff), a
+    ld a, #0x90
+    ld (0x9555), a
+11$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 11$
+    ld a, #0
+    ld (0xffff), a
+    ld hl, #0x8000
+    ld bc, #16
+    ldir
+    ld a, #0xf0
+    ld (0x8000), a
+12$:
+    ld a, (REG_STATE)
+    and a, #ST_ROM_BUSY
+    jr nz, 12$
+
+    pop ix
+    ret
+
 ;u8 bi_spi_to_rom(void *addr, u16 slen);
 _bi_spi_to_rom:
     push ix
@@ -384,10 +555,14 @@ _bi_spi_to_rom:
     ld h, a
     ld l, #0
 
-    ld de, #REG_SPI
 1$:;copy block 512b
+    ld de, #REG_SPI
     call _spi_to_rom_code
-    call bi_spi_ff
+    ;the code already clocked in crc byte 1, wait for it then read crc byte 2
+2$:
+    ld a, (REG_STATE)
+    rlca
+    jr c, 2$
     call bi_spi_ff
     dec b
     jr nz, 1$
@@ -399,71 +574,122 @@ _bi_spi_to_rom:
     ret
 
 
+;===============================================================================
+; bi_spi_to_rom_code
+;
+; Copies one 512 byte SD data block into flash.
+;
+; This is copied to RAM (_spi_to_rom_code) by bi_init because the 0x8000-0xBFFF
+; window it programs is the flash itself, so it cannot run from there.
+; It is called once per sector by _bi_spi_to_rom.
+;
+; In:   HL = destination in the 0x8000 window (the 0xffff register selects
+;            which 16k flash bank is mapped there)
+;       DE = REG_SPI
+;       B  = sectors left (not touched here)
+; Out:  HL = next destination. When the end of the 16k bank was reached the
+;            0xffff bank register is incremented and HL is reset to 0x8000.
+; Uses: A, C, AF'
+;===============================================================================
 bi_spi_to_rom_code:
-;unlock bypass
-    ld a, #0xaa
-    ld (0x8aaa), a
-    ld a, #0x55
-    ld (0x8555), a
-    ld a, #0x20
-    ld (0x8aaa), a
-1$:;wait fe
-    ld a, #0xff
-    ld (de), a
-2$:
-    ld a, (REG_STATE)
+
+    ; --- enter flash unlock bypass mode -------------------------------------
+    ; Afterwards a byte needs only the 2 bus writes "A0, data" instead of the
+    ; full 4 cycle program sequence.
+    ld      a, #0xaa
+    ld      (0x8aaa), a
+    ld      a, #0x55
+    ld      (0x8555), a
+    ld      a, #0x20
+    ld      (0x8aaa), a
+
+    ld      c, #0xa0                ; program command, kept in C for the loop
+
+    ; --- wait for the SD data start token (0xfe) ----------------------------
+    ; The card answers 0xff while it is still fetching the block.
+    ; NOTE: there is no timeout, this hangs if the token never arrives.
+spirom_wait_token:
+    ld      a, #0xff
+    ld      (de), a                 ; clock one byte
+spirom_wait_token_spi:
+    ld      a, (REG_STATE)
     rlca
-    jr c, 2$
+    jr      c, spirom_wait_token_spi    ; spi busy (bit 7), wait
 
-;copy 512b
-    ld a, (de)
-    cp a, #0xfe
-    jr nz, 1$
-3$:
-    ld a, #0xff
-    ld (de), a
+    ld      a, (de)                 ; byte received from the card
+    cp      a, #0xfe
+    jr      nz, spirom_wait_token   ; not the token yet, clock another
 
-;may be dangerous if rom busy 
-    
-4$:
-    ld a, (REG_STATE) 
-    and a, #ST_ROM_BUSY | ST_SPI_BUSY
-    jr nz, 4$
-    
-    ld a, #0xa0
-    ld (hl), a
-    
-    ld a, (de)
-    ld (hl), a
-    inc l
-    jr nz, 3$
-    inc h
+    ; --- copy 512 bytes: spi -> flash, with spi read ahead -------------------
+    ; The next byte is always clocked in while the flash is busy programming
+    ; the current one, so it is already waiting when the program is done.
+    ; After the last data byte this clocks in crc byte 1 (the wrapper reads
+    ; it and then reads crc byte 2).
+    ld      a, #0xff
+    ld      (de), a                 ; clock in data byte 0
+    ex      af, af'                 ; AF' = 0xff, kept for the whole loop
+spirom_wait_first:
+    ld      a, (REG_STATE)
+    rlca
+    jr      c, spirom_wait_first    ; spi busy (bit 7), wait
 
-    ld a, h
-    and a, #1
-    jr nz, 3$
+spirom_next_byte:
+    ld      a, (de)                 ; data byte, clocked in earlier
+    cp      #0xff                  ; skip programming bytes which are $ff
+    jr      z, skip_ff
+    ld      (hl), c                 ; unlock bypass program command (0xa0)
+    ld      (hl), a                 ; program it, flash starts its program cycle
 
-5$:;block 512b  end. wait ry
-    ld a, (REG_STATE) 
-    and a, #ST_ROM_BUSY
-    jr nz, 5$
+skip_ff:
+    ex      af, af'                 ; A = 0xff, the data byte waits in AF'
+    ld      (de), a                 ; clock in the next byte while the flash
+    ex      af, af'                 ; is busy. A = data byte, AF' = 0xff again
 
-;unlock bypass reset
-    ld a, #0x90
-    ld (0x8000), a
-    ld a, #0x00
-    ld (0x8000), a
+    ; data polling: while the chip programs, a read returns the status
+    ; register with DQ7 inverted, so it can only equal the written byte once
+    ; the program cycle is finished (datasheet: Data Polling Bit, DQ7).
+    ; NOTE: no timeout / DQ5 check, hangs if the program fails.
+spirom_wait_program:
+    cp      (hl)                    ; A holds the byte we wrote
+    jr      nz, spirom_wait_program
 
-    ld a, h
-    cp a, #0xc0
-    jr nz, 6$
-;inc block 16k
-    ld a, (0xffff)
-    inc a
-    ld (0xffff), a
-    ld hl, #0x8000
-6$:
+    inc     l
+    jr      nz, spirom_next_byte    ; still in the same 256 byte page
+    inc     h
+
+    ; H starts even: after 256 bytes H is odd,
+    ; after 512 bytes it is even again = done
+    bit     0, h
+    jr      nz, spirom_next_byte
+
+    ; --- sector done: wait for the last byte to finish programming ----------
+spirom_wait_last:
+    ld      a, (REG_STATE)
+    and     a, #ST_ROM_BUSY
+    jr      nz, spirom_wait_last
+
+    ; --- leave unlock bypass mode -------------------------------------------
+    ld      a, #0x90
+    ld      (0x8000), a
+    ld      a, #0x00
+    ld      (0x8000), a
+
+    ; --- advance to the next 16k bank when the window is full ---------------
+    ld      a, h
+    cp      a, #0xc0
+    jr      nz, spirom_done
+    ld      a, (0xffff)
+    inc     a
+    ld      (0xffff), a
+    ld      hl, #0x8000
+spirom_done:
     ret
+bi_spi_to_rom_code_end:
+
+; the routine is copied into a SPIROM_BUF byte RAM buffer
+.ifgt bi_spi_to_rom_code_end - bi_spi_to_rom_code - SPIROM_BUF
+    .error 1
+.endif
 
 
 

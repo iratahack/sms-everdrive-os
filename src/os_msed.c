@@ -27,29 +27,30 @@ typedef struct {
 } RomInfo;
 
 
-void bi_update_os_usb();
+void bi_update_os_usb(void);
 
 
-void bi_set_rom_bank(u8 bank);
-void bi_set_ram_bank(u8 bank);
+void bi_set_rom_bank(u8 bank) ASM_ABI;
+void bi_set_ram_bank(u8 bank) ASM_ABI;
 
 
 u8 osSelectGame(FatFullRecord *rec);
-u8 osStartGame();
-void osSysInfo();
-void osAbout();
-u8 osSaveSram();
-void osCLeanGameSram();
-u8 osLoadSram();
+u8 osStartGame(void);
+void osSysInfo(void);
+void osFlashInfo(void);
+void osAbout(void);
+u8 osSaveSram(void);
+void osCLeanGameSram(void);
+u8 osLoadSram(void);
 u8 osSaveRamMenu(FatFullRecord *rec);
 u8 osSramToFile(FatFullRecord *rec);
 u8 osFileToSram(FatFullRecord *rec);
 u8 osUpdateMenu(FatFullRecord *rec);
 u8 osUpdate(FatFullRecord *rec);
-void osSelectGameUsb();
-void osUpdateUsb();
+void osSelectGameUsb(void);
+void osUpdateUsb(void);
 
-void bi_install_os();
+void bi_install_os(void) ASM_ABI;
 
 
 u8 cart_3e;
@@ -61,11 +62,12 @@ u16 ram_ptr;
 #define OS_RAM_SIZE 4096
 u8 os_ram[OS_RAM_SIZE];
 u8 flash_erase_code[128];
-u8 spi_to_rom_code[128];
+u8 flash_probe_code[256];
+u8 spi_to_rom_code[128]; /* must match SPIROM_BUF in bios_msed.s */
 u8 usb_to_rom_code[128];
 RomInfo *rom_inf;
 
-u8 osInit() {
+u8 osInit(void) {
 
     u8 resp;
     rom_inf = (RomInfo *) 0x8000;
@@ -109,11 +111,11 @@ u8 osInit() {
     return 0;
 }
 
-u8 osUsbListene2r() {
+u8 osUsbListene2r(void) {
     return 0;
 }
 
-void osUsbListener() {
+void osUsbListener(void) {
 
     u8 cmd;
 
@@ -222,9 +224,9 @@ void osReleaseRam(u16 size) {
     }
 }
 
-void g_set_vdp_reg(u8 reg, u8 val);
+void g_set_vdp_reg(u8 reg, u8 val) ASM_ABI;
 
-u8 osMainMenu() {
+u8 osMainMenu(void) {
 
     u8 selector;
     const u8 * menu_str[] = {
@@ -246,20 +248,20 @@ u8 osMainMenu() {
     return 0;
 }
 
-u8 osExitBrowser() {
+u8 osExitBrowser(void) {
     osMainMenu();
     return 0;
 }
 
-u16 osGetDate() {
+u16 osGetDate(void) {
     return 0;
 }
 
-u16 osGetTime() {
+u16 osGetTime(void) {
     return 0;
 }
 
-void osSysInfo() {
+void osSysInfo(void) {
 
     u8 x = 6;
     u8 y = 7;
@@ -298,9 +300,93 @@ void osSysInfo() {
 
     gRepaint();
     sysJoyWait();
+
+    osFlashInfo();
 }
 
-void osAbout() {
+/* Prints the flash chip ids and the CFI timing fields (second info page). */
+static void osFlashHexRow(u8 *src, u8 y) {
+
+    u8 i;
+    gDrawString("", 1, y);
+    for (i = 0; i < 8; i++) {
+        gAppendHex8(src[i]);
+        gAppendChar((u8) ' ');
+    }
+}
+
+void osFlashInfo(void) {
+
+    u8 *buf = (u8 *) osMallocRam(224);
+    u8 *cfi = 0;
+    u8 stride = 0;
+    u8 r;
+    u8 y = 14;
+
+    bi_set_rom_bank(1);
+    bi_flash_probe(buf);
+    bi_set_rom_bank(1);
+
+    /* the chip answers to one of the two cfi entry addresses; the table is
+     * either packed (x8, "QRY" at 0x10) or on even bytes (byte mode, 0x20) */
+    for (r = 0; r < 2 && cfi == 0; r++) {
+        u8 *b = buf + 16 + r * 96;
+        if (b[0x10] == 'Q' && b[0x11] == 'R' && b[0x12] == 'Y') {
+            cfi = b;
+            stride = 1;
+        } else if (b[0x20] == 'Q' && b[0x22] == 'R' && b[0x24] == 'Y') {
+            cfi = b;
+            stride = 2;
+        }
+    }
+
+    gCleanScreen();
+    gSetPal(0);
+    gDrawString("Flash probe", 1, 1);
+    gDrawString("ID 0-7 (aaa/555):", 1, 3);
+    osFlashHexRow(buf, 4);
+    gDrawString("ID 0-7 (5555/2aaa):", 1, 5);
+    osFlashHexRow(buf + 208, 6);
+    gDrawString("CFI 10-17 (entry aa):", 1, 8);
+    osFlashHexRow(buf + 16 + 0x10, 9);
+    gDrawString("CFI 20-27 (entry aa):", 1, 11);
+    osFlashHexRow(buf + 16 + 0x20, 12);
+
+    if (cfi == 0) {
+        gDrawString("CFI: not found", 1, y);
+    } else {
+        gDrawString("CFI: ", 1, y);
+        gAppendString(stride == 1 ? "x8" : "byte mode");
+        y += 2;
+        gDrawString("Prog us:   ", 1, y);
+        gAppendNum((u32) 1 << cfi[0x1f * stride]);
+        y += 2;
+        gDrawString("Buf us:    ", 1, y);
+        r = cfi[0x20 * stride];
+        if (r == 0) {
+            gAppendString("none");/* 0 = write buffer not supported */
+        } else {
+            gAppendNum((u32) 1 << r);
+        }
+        y += 2;
+        gDrawString("Erase ms:  ", 1, y);
+        gAppendNum((u32) 1 << cfi[0x21 * stride]);
+        y += 2;
+        gDrawString("Buf bytes: ", 1, y);
+        r = cfi[0x2a * stride];
+        if (r == 0) {
+            gAppendString("none");
+        } else {
+            gAppendNum((u32) 1 << r);
+        }
+    }
+
+    osReleaseRam(224);
+    gRepaint();
+    sysJoyWait();
+}
+
+void osAbout(void) {
 
     u8 gg_cart = bi_is_gg_cart();
 
@@ -341,7 +427,7 @@ void osAbout() {
     gConsPrint("2 in root-main menu");
 
 
-    gDrawString("SN:", 2, 23);
+    gDrawString("SN:IrataHack", 2, 23);
 
     gRepaint();
 
@@ -359,7 +445,7 @@ CFG_SMS_MODE = 64*/
 
 #define REG_CFG *((u8 *)0xfff8)
 
-u8 osStartGame() {
+u8 osStartGame(void) {
 
     u8 cfg;
     g_set_vdp_reg(1, 0);
@@ -487,6 +573,8 @@ u8 osSelectGame(FatFullRecord *rec) {
         if (resp)return resp;
     }
 
+    if (file.sec_available == 0)return ERR_ROM_SIZE; /* len 0 would erase 256 blocks */
+
     err_len = file.sec_available / 128;
     if ((file.sec_available & 127) != 0)err_len++;
 
@@ -564,7 +652,7 @@ u8 _osSaveSram(FatFullRecord *rec) {
     return 0;
 }
 
-u8 osSaveSram() {
+u8 osSaveSram(void) {
 
     u8 resp;
     FatFullRecord *rec = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
@@ -604,7 +692,7 @@ u8 _osLoadSram(FatFullRecord *rec) {
     return 0;
 }
 
-u8 osLoadSram() {
+u8 osLoadSram(void) {
 
     u8 resp;
     FatFullRecord *rec = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
@@ -614,7 +702,7 @@ u8 osLoadSram() {
     return resp;
 }
 
-void osCLeanGameSram() {
+void osCLeanGameSram(void) {
 
     u16 i;
     u8 *sram_ptr = (u8 *) 0x8000;
@@ -743,7 +831,7 @@ u8 osUpdate(FatFullRecord *rec) {
     return 0;
 }
 
-void osSelectGameUsb() {
+void osSelectGameUsb(void) {
 
     u8 wr_len;
     u16 addr;
@@ -810,7 +898,7 @@ void osSelectGameUsb() {
         startGame();*/
 }
 
-void osUpdateUsb() {
+void osUpdateUsb(void) {
 
     u16 addr;
     gSetPal(0);

@@ -46,7 +46,7 @@ File file;
 
 u8 fat_cache_read_dat(u32 sector);
 u8 fat_cache_read_tab(u32 sector);
-u8 fat_get_type();
+u8 fat_get_type(void);
 
 u16 fat_bytes_to_short(u8 *src);
 u8 fat_get_next_cluster(u32 *cluster);
@@ -59,7 +59,7 @@ u8 fat_seek_record(u8 *name, FatFullRecord *rec, u32 *file_root, u8 dir);
 
 u8 fat_make_record(u8 *name, u32 dir_entry, u16 slen, u8 is_dir);
 u8 fat_resize_file(FatFullRecord *rec, u16 slen);
-u8 fat_cache_save_tab();
+u8 fat_cache_save_tab(void);
 u8 fat_catch_clusters(u32 base, u16 clen);
 u8 fat_clean_cluster(u32 cluster, u16 clen);
 u8 fat_join(u32 last_clust, u32 next_clust);
@@ -67,15 +67,15 @@ u8 fat_expand(u32 last_clust, u16 csize, u8 clean);
 u8 fat_seek_rec_end(u32 start_clust, u32 *end_clust);
 u8 fat_get_table_record(u32 cluster, u32 *val);
 
-u8 fat_init() {
+u8 fat_init(void) {
 
     u8 resp;
     fat_dat = (u8 *) osMallocRam(512);
     fat_tab = (u8 *) osMallocRam(512);
     fat_dir = (u32 *) osMallocRam(OS_MAX_DIR_SIZE * 4);
 
-    fat_dat_sector = ~0;
-    fat_tab_sector = ~0;
+    fat_dat_sector = 0xFFFFFFFFUL;
+    fat_tab_sector = 0xFFFFFFFFUL;
 
     fat_pbr_entry = 0;
     resp = fat_cache_read_dat(fat_pbr_entry);
@@ -120,24 +120,34 @@ u8 fat_init() {
 
 u8 fat_cache_read_dat(u32 sector) {
 
+    u8 resp;
+
     if (sector == fat_dat_sector)return 0;
+    /* Tag the cache only after a successful read: a failed read must not
+     * leave stale data marked as this sector (it could be written back). */
+    fat_dat_sector = 0xFFFFFFFFUL;
+    resp = diskReadToRam(sector, fat_dat, 1);
+    if (resp)return resp;
     fat_dat_sector = sector;
-    return diskReadToRam(sector, fat_dat, 1);
+    return 0;
 
 }
 
 u8 fat_cache_read_tab(u32 sector) {
 
 
-    if (sector == fat_tab_sector)return 0;
-    fat_tab_sector = sector;
-    sector += fat_entry;
+    u8 resp;
 
-    return diskReadToRam(sector, fat_tab, 1);
+    if (sector == fat_tab_sector)return 0;
+    fat_tab_sector = 0xFFFFFFFFUL;
+    resp = diskReadToRam(sector + fat_entry, fat_tab, 1);
+    if (resp)return resp;
+    fat_tab_sector = sector;
+    return 0;
 
 }
 
-u8 fat_get_type() {
+u8 fat_get_type(void) {
     if (str_cmp_len(&fat_dat[0x36], "FAT", 3) != 0)return FAT_TYPE_16;
     if (str_cmp_len(&fat_dat[0x52], "FAT", 3) != 0)return FAT_TYPE_32;
     return 0;
@@ -240,6 +250,7 @@ u8 fat_load_dir(u32 entry) {
 
         resp = fat_get_next_cluster(&entry);
         if (resp)return resp;
+        if (entry == FAT_END_VAL)return 0; /* last cluster was full, no 0x00 terminator */
 
 
         sector = fat_cluster_to_sector(entry);
@@ -252,14 +263,23 @@ u8 fat_load_dir(u32 entry) {
 
 u32 fat_cluster_to_sector(u32 cluster) {
 
-    static u32 val;
-    val = cluster - 2;
-    val <<= fat_cluster_size_pow;
-    val += fat_data_entry;
-
-    return val;
-
-    //return (u32) (cluster - 2) * (u32) fat_cluster_size + (u32) fat_data_entry;
+    /*
+     * Deliberately a single expression, with no static local and no separate
+     * "val <<= ...; val += ...;" statements.
+     *
+     * SDCC (seen in 4.2.0 and still present in 4.6.0) miscompiles that form
+     * when the shift count is 0, i.e. FAT32 volumes with 512 byte clusters
+     * (typically small SD cards). The shift loop's body is the only place the
+     * pointer register (IY) is set to &val, so when the loop runs zero times
+     * the following "val += fat_data_entry" uses a stale IY (4.2.0) or the
+     * address of fat_cluster_size_pow (4.6.0). fat_data_entry is then added to
+     * the wrong memory, so files are read from the wrong sectors: the browser
+     * still works but a game is flashed with garbage and never boots.
+     * SDCC 3.3 is not affected.
+     *
+     * Do not "simplify" this back to the static-local version.
+     */
+    return ((cluster - 2) << fat_cluster_size_pow) + fat_data_entry;
 }
 
 u32 fat_sector_to_cluster(u32 sector) {
@@ -294,6 +314,10 @@ u8 fat_get_table_record(u32 cluster, u32 *val) {
     ptr = &fat_tab[(cluster & 127) * 4];
     fat_bytes_to_int_le(ptr, val);
 
+    /* Top 4 bits are reserved; any value >= 0x0FFFFFF8 ends the chain.
+     * Normalise so callers can compare against FAT_END_VAL. */
+    *val &= 0x0FFFFFFFUL;
+    if (*val >= 0x0FFFFFF8UL)*val = FAT_END_VAL;
 
     return 0;
 
@@ -479,7 +503,6 @@ u8 fat_read(u8 *dst, u16 slen, u8 memory) {
             resp = fat_get_next_cluster(&file.cluster);
             if (resp)return resp;
             file.sector = fat_cluster_to_sector(file.cluster);
-            if (resp)return resp;
         } else {
             file.sector += len;
         }
@@ -595,7 +618,7 @@ u8 fat_seek_record(u8 *name, FatFullRecord *rec, u32 *file_root, u8 dir) {
 
         }
 
-        if (resp || last_sub || i == fat_dir_size)break;
+        if (last_sub || i == fat_dir_size)break;
     }
 
     if (last_sub)*file_root = dir_addr;
@@ -711,7 +734,7 @@ u8 fat_seek_free_cluster(u32 *base_clust, u16 clen) {
 
 }
 
-u8 fat_cache_save_tab() {
+u8 fat_cache_save_tab(void) {
 
     u8 resp;
     u32 sector;
@@ -727,7 +750,7 @@ u8 fat_cache_save_tab() {
     return resp;
 }
 
-u8 fat_cache_save_data() {
+u8 fat_cache_save_data(void) {
 
     return diskWrite(fat_dat_sector, fat_dat, 1);
 
@@ -896,7 +919,6 @@ u8 fat_write_file(u8 *src, u16 slen) {
             resp = fat_get_next_cluster(&file.cluster);
             if (resp)return resp;
             file.sector = fat_cluster_to_sector(file.cluster);
-            if (resp)return resp;
         } else {
             file.sector += len;
         }
@@ -939,7 +961,7 @@ u8 fat_clean_cluster(u32 cluster, u16 clen) {
     u8 i;
 
     sector = fat_cluster_to_sector(cluster);
-    fat_dat_sector = ~0;
+    fat_dat_sector = 0xFFFFFFFFUL;
     sysMemSet(fat_dat, 0, 512);
 
     while (clen--) {
@@ -1074,38 +1096,42 @@ u8 fat_next_dir_sector(u32 *clust, u32 *sector, u8 *in_clust) {
 u8 fat_make_dos_name(u8 *lfn_name, u8 *dos_name, u16 idx) {
 
     u8 i;
+    u8 n;
     u8 dot;
+    u8 c;
     u8 crc;
 
-    sysMemCopy(lfn_name, dos_name, 8);
+    sysMemSet(dos_name, ' ', 11);
 
-    dos_name[8] = (u8) ' ';
-    dos_name[9] = (u8) ' ';
-    dos_name[10] = (u8) ' ';
-    dot = 0;
-
+    dot = 0xff;
     for (i = 0; lfn_name[i] != 0; i++) {
         if (lfn_name[i] == (u8) '.')dot = i;
     }
+    if (dot == 0xff)dot = i;
 
-    if (dot != 0) {
-        dot++;
+    /* base: up to 4 chars, then "~NNN" right after them */
+    n = 0;
+    for (i = 0; i < dot && n < 4; i++) {
+        c = lfn_name[i];
+        if (c == (u8) ' ' || c == (u8) '.')continue;
+        dos_name[n++] = c;
+    }
+    dos_name[n++] = (u8) '~';
+    dos_name[n++] = idx % 1000 / 100 + (u8) '0';
+    dos_name[n++] = idx % 100 / 10 + (u8) '0';
+    dos_name[n] = idx % 10 + (u8) '0';
 
+    if (lfn_name[dot] == (u8) '.') {
         for (i = 0; i < 3; i++) {
-            if (lfn_name[i] == 0)break;
-            dos_name[i + 8] = lfn_name[i + dot];
+            c = lfn_name[dot + 1 + i];
+            if (c == 0)break;
+            dos_name[8 + i] = c;
         }
     }
 
     for (i = 0; i < 11; i++) {
         if (dos_name[i] >= (u8) 'a' && dos_name[i] <= (u8) 'z')dos_name[i] &= ~0x20;
     }
-
-
-    dos_name[4] = '~';
-    dos_name[5] = idx % 1000 / 100 + (u8) '0';
-    dos_name[6] = idx % 100 / 10 + (u8) '0';
-    dos_name[7] = idx % 10 + (u8) '0';
 
     crc = 0;
     for (i = 0; i < 11; i++)crc = (((crc & 1) << 7) | ((crc & 0xfe) >> 1)) + dos_name[i];
@@ -1128,7 +1154,7 @@ u8 fat_make_record(u8 *name, u32 dir_entry, u16 slen, u8 is_dir) {
     u8 crc = 0;
     u8 attrib;
     u8 dos_name[11];
-    u8 new_dos_name[12];
+    u8 use_raw;
     u8 *name_ptr;
     u8 *ptr;
 
@@ -1145,15 +1171,15 @@ u8 fat_make_record(u8 *name, u32 dir_entry, u16 slen, u8 is_dir) {
     if (dir_entry < 2)dir_entry = 2;
 
     str_len = str_length(name_ptr);
-    if (str_len < 11) {
 
-        sysMemSet(new_dos_name, ' ', 11);
-        new_dos_name[11] = 0;
-        for (i = 0; name_ptr[i] != 0; i++)new_dos_name[i] = name_ptr[i];
-        name_ptr = (u8 *) new_dos_name;
-        str_len = 11;
-
-        //return FAT_ERR_BAD_NAME;
+    /*
+     * A plain upper-case name without a dot that fits in 11 chars is stored as
+     * a bare 8.3 entry. Anything else (dot, lower case, long) gets an LFN plus
+     * a generated short name, so the short entry is always valid.
+     */
+    use_raw = str_len <= 11;
+    for (i = 0; i < str_len; i++) {
+        if (name_ptr[i] == (u8) '.' || (name_ptr[i] >= (u8) 'a' && name_ptr[i] <= (u8) 'z'))use_raw = 0;
     }
 
     entry = 0;
@@ -1172,10 +1198,10 @@ u8 fat_make_record(u8 *name, u32 dir_entry, u16 slen, u8 is_dir) {
 
 
     len32 = 0;
-    if (str_len == 11) {
-        sysMemCopy(name_ptr, dos_name, 11);
-    }
-    if (str_len > 11) {
+    if (use_raw) {
+        sysMemSet(dos_name, ' ', 11);
+        for (i = 0; i < str_len; i++)dos_name[i] = name_ptr[i];
+    } else {
         len32 = str_len / 13;
         if (str_len % 13 != 0)len32++;
 

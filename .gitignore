@@ -12,3 +12,7 @@
 *.stackdump
 *.exe
 *.o
+*.IHX
+*.SMS
+*.SMX
+src/sdcc-*/

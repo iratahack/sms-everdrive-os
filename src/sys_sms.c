@@ -69,44 +69,58 @@ u16 g_ptr;
 u16 g_current_pal;
 u8 g_cons_border;
 
-void g_set_pal(void *ptr, u8 offset, u8 len);
-void g_vram_wr(void *src, u16 dst, u16 len);
-void g_set_vdp_reg(u8 reg, u8 val);
-void g_vdp_init();
-u8 sys_joy_read();
+void g_set_pal(void *ptr, u8 offset, u8 len) ASM_ABI;
+void g_vram_wr(void *src, u16 dst, u16 len) ASM_ABI;
+void g_set_vdp_reg(u8 reg, u8 val) ASM_ABI;
+void g_vdp_init(void) ASM_ABI;
+u8 sys_joy_read(void) ASM_ABI;
 
 
 
 u16 gfx_buff[G_SCREEN_W * G_SCREEN_H];
 //extern u8 pal_sms[];
 
-#define CL_BL 0x00
-#define CL_GL 0x15
-#define CL_GD 0x10
+/*
+ * Colour scheme: navy background, medium-blue highlight bar, bright white /
+ * light grey text, cyan accent for headings.
+ *
+ * The font is stored in three variants whose pixels use palette index 1, 9 and
+ * 11 (see gSetFont), and gSetPal() picks the variant plus palette row:
+ *
+ *   gSetPal   row  text idx   text colour      background
+ *      0       0      1       bright white     navy
+ *      2       0      9       light grey       navy
+ *      4       0     11       cyan (accent)    navy
+ *      1       1      1       bright white     bar
+ *      3       1      9       light grey       bar
+ *      5       1     11       cyan (accent)    bar
+ *
+ * SMS: --BBGGRR, GG: 0x0BGR. Row 1 entry 2 is the border colour (VDP reg 7).
+ */
+#define CL_BG 0x10
+#define CL_BAR 0x20
 #define CL_WT 0x3F
-#define CL_YL 0x0A
-#define CL_PI 0x33
+#define CL_GY 0x2A
+#define CL_CY 0x3C
 
-#define GL_BL 0x0000
-#define GL_GL 0x0666
-#define GL_GD 0x0300
-#define GL_WT 0x0fff
-#define GL_YL 0x00cc
-#define GL_PI 0x0f0f
-
+#define GL_BG 0x0500
+#define GL_BAR 0x0A00
+#define GL_WT 0x0FFF
+#define GL_GY 0x0AAA
+#define GL_CY 0x0FF0
 
 const u8 pal_sms[] = {
-    CL_BL, CL_WT, CL_BL, CL_BL, CL_BL, CL_BL, CL_BL, CL_BL,
-    CL_BL, CL_GL, CL_BL, CL_YL, CL_BL, CL_BL, CL_BL, CL_BL,
-    CL_GL, CL_WT, CL_BL, CL_BL, CL_BL, CL_BL, CL_BL, CL_BL,
-    CL_BL, CL_BL, CL_BL, CL_YL, CL_BL, CL_BL, CL_BL, CL_BL
+    CL_BG, CL_WT, CL_BG, CL_BG, CL_BG, CL_BG, CL_BG, CL_BG,
+    CL_BG, CL_GY, CL_BG, CL_CY, CL_BG, CL_BG, CL_BG, CL_BG,
+    CL_BAR, CL_WT, CL_BG, CL_BAR, CL_BAR, CL_BAR, CL_BAR, CL_BAR,
+    CL_BAR, CL_GY, CL_BAR, CL_CY, CL_BAR, CL_BAR, CL_BAR, CL_BAR
 };
 
 const u16 pal_gg[] = {
-    GL_BL, GL_WT, GL_BL, GL_BL, GL_BL, GL_BL, GL_BL, GL_BL,
-    GL_BL, GL_GL, GL_BL, GL_YL, GL_BL, GL_BL, GL_BL, GL_BL,
-    GL_GL, GL_WT, GL_BL, GL_BL, GL_BL, GL_BL, GL_BL, GL_BL,
-    GL_BL, GL_BL, GL_BL, GL_YL, GL_BL, GL_BL, GL_BL, GL_BL
+    GL_BG, GL_WT, GL_BG, GL_BG, GL_BG, GL_BG, GL_BG, GL_BG,
+    GL_BG, GL_GY, GL_BG, GL_CY, GL_BG, GL_BG, GL_BG, GL_BG,
+    GL_BAR, GL_WT, GL_BG, GL_BAR, GL_BAR, GL_BAR, GL_BAR, GL_BAR,
+    GL_BAR, GL_GY, GL_BAR, GL_CY, GL_BAR, GL_BAR, GL_BAR, GL_BAR
 };
 
 
@@ -117,7 +131,7 @@ const u8 pal_sg[64] = {
     0x00, 0x00, 0x08, 0x0C, 0x20, 0x30, 0x02, 0x3C, 0x02, 0x03, 0x0A, 0x0F, 0x08, 0x33, 0x2A, 0x3F,
 };
 
-void sysInit() {
+void sysInit(void) {
 
     g_current_pal = 0;
     g_vdp_init();
@@ -141,12 +155,12 @@ void sysInit() {
 
 }
 
-void gSetSGpal() {
+void gSetSGpal(void) {
 
     g_set_pal(pal_sg, 0, 64);
 }
 
-void sysJoyWait() {
+void sysJoyWait(void) {
 
     while (sysJoyRead() != 0);
     while (sysJoyRead() == 0);
@@ -155,7 +169,7 @@ void sysJoyWait() {
 
 #define JOY_DELAY 16
 
-u16 sysJoyRead() {
+u16 sysJoyRead(void) {
 
     /*joy = sys_joy_read();
     osUsbListener();
@@ -225,7 +239,7 @@ void gSetFont(u8 *ptr) {
 
 }
 
-void gCleanScreen() {
+void gCleanScreen(void) {
 
     sysMemSet(gfx_buff, 0, G_SCREEN_W * G_SCREEN_H * 2);
 }
@@ -318,7 +332,6 @@ u8 guiDrawBrowser(u8 full_repaint, u16 selector) {
     u8 ful_name_y = y + SYS_BR_ROWS + 3;
     u8 scr_w = gScreenW();
     u8 max_name_len = gg_cart ? 20 : scr_w - x * 2;
-    u8 pal;
 
     rec = osMallocRam(sizeof (FatFullRecord));
     //u8 scr_h = gGetScreenh();
@@ -360,8 +373,7 @@ u8 guiDrawBrowser(u8 full_repaint, u16 selector) {
 
         if (selector == i) {
 
-            pal = rec->is_dir ? 5 : 1;
-            gSetPal(pal);
+            gSetPal(1); /* bright white on highlight bar */
             gDrawStringMl(rec->name, x, ful_name_y, max_name_len);
 
             if (str_length(rec->name) > max_name_len) {
@@ -370,8 +382,7 @@ u8 guiDrawBrowser(u8 full_repaint, u16 selector) {
             gSetPal(0);
         } else {
 
-            pal = rec->is_dir ? 4 : 2;
-            gSetPal(pal);
+            gSetPal(2); /* normal white */
         }
 
 
@@ -415,7 +426,7 @@ u8 guiDrawMenu(u8 *str[], u16 def_select) {
     guiDrawForm(x, y, w, h);
 
 
-    gSetPal(3);
+    gSetPal(5);
     gDrawStringCx(str[0], y - 1);
 
     for (;;) {
@@ -425,7 +436,7 @@ u8 guiDrawMenu(u8 *str[], u16 def_select) {
             if (selector == i) {
                 gSetPal(1);
             } else {
-                gSetPal(5);
+                gSetPal(3);
             }
             gDrawStringCx(str[i + 1], i * 2 + 2 + y);
         }
@@ -584,7 +595,7 @@ u8 guiHexView(FatFullRecord *rec) {
 
 }
 
-u8 guiGetMaxRows() {
+u8 guiGetMaxRows(void) {
     return SYS_BR_ROWS;
 }
 
@@ -593,11 +604,11 @@ u8 sysGetRomRegion(u8 *rom_hdr) {
     return 0;
 }
 
-u8 gScreenW() {
+u8 gScreenW(void) {
     return G_SCREEN_W;
 }
 
-u8 gScreenH() {
+u8 gScreenH(void) {
     return G_SCREEN_H;
 }
 

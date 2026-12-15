@@ -4,13 +4,13 @@
 #include "fat.h"
 #include "sys.h"
 
-int main();
+int main(void);
 
 #define MAX_SEL_STACK_DEEP 32
 FatFullRecord br_rec;
 u16 sel_stack[MAX_SEL_STACK_DEEP];
 
-u8 browser() {
+u8 browser(void) {
 
     u16 sel_stack_ptr;
     u8 resp;

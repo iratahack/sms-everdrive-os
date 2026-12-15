@@ -13,14 +13,14 @@
 #define RAM 1
 #define ROM 0
 
-u8 diskInit();
+u8 diskInit(void);
 u8 diskOpenRead(u32 saddr);
 u8 diskWrite(u32 sd_addr, void *src, u16 slen);
 u8 diskStop(u8 forced);
 
 u8 diskReadToRam(u32 sd_addr, void *dst, u16 slen);
 u8 diskReadToRom(u32 sd_addr, void *dst, u16 slen);
-void diskCloseRW();
+void diskCloseRW(void);
 
 
 #endif	/* DISK_H */
