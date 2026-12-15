@@ -183,6 +183,12 @@ _gRepaint:
 
     ret
 
+.globl _sysVdpStatus
+_sysVdpStatus:
+    in a, (VDP_CNT)             ; reading clears the latched frame flag (bit 7)
+    ld l, a
+    ret
+
 .globl _gVsync
 _gVsync:
     in a, (VDP_CNT)

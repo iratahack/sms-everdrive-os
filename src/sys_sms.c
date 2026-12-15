@@ -332,6 +332,8 @@ u8 guiDrawBrowser(u8 full_repaint, u16 selector) {
     u8 ful_name_y = y + SYS_BR_ROWS + 3;
     u8 scr_w = gScreenW();
     u8 max_name_len = gg_cart ? 20 : scr_w - x * 2;
+    u8 name_len;
+    u8 fav_ch = 0;
 
     rec = osMallocRam(sizeof (FatFullRecord));
     //u8 scr_h = gGetScreenh();
@@ -354,6 +356,7 @@ u8 guiDrawBrowser(u8 full_repaint, u16 selector) {
     gAppendString(" of ");
     i = fat_dir_size / SYS_BR_ROWS;
     if (fat_dir_size % SYS_BR_ROWS != 0)i++;
+    if (i == 0)i = 1; /* an empty directory still has one (empty) page */
     gAppendNum(i);
     y += 2;
 
@@ -369,6 +372,16 @@ u8 guiDrawBrowser(u8 full_repaint, u16 selector) {
         if (i != selector && i != old_selector && !full_repaint)continue;
         resp = fat_get_full_record(fat_dir[i], rec);
         if (resp)break;
+
+        /* Shortcut files are shown without their ".fav" extension. Cut the
+         * name with a NUL for drawing only; it is restored below. */
+        fav_ch = 0;
+        name_len = str_length(rec->name);
+        if (name_len > 4 && str_extension(".fav", rec->name)) {
+            name_len -= 4;
+            fav_ch = rec->name[name_len];
+            rec->name[name_len] = 0;
+        }
 
 
         if (selector == i) {
@@ -387,6 +400,8 @@ u8 guiDrawBrowser(u8 full_repaint, u16 selector) {
 
 
         gDrawStringMl(rec->name, x, y, max_name_len);
+
+        if (fav_ch != 0)rec->name[name_len] = fav_ch;
 
     }
 

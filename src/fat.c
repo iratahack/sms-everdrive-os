@@ -604,7 +604,7 @@ u8 fat_seek_record(u8 *name, FatFullRecord *rec, u32 *file_root, u8 dir) {
                 }
             }
 
-            if (str_empty && str_cmp_len(name, rec->name, sub_name_len)) {
+            if (str_empty && str_cmp_len_ncase(name, rec->name, sub_name_len)) {
                 if (last_sub) {
                     if (rec->is_dir && !dir)continue;
                     if (!rec->is_dir && dir)continue;
@@ -1157,6 +1157,10 @@ u8 fat_make_record(u8 *name, u32 dir_entry, u16 slen, u8 is_dir) {
     u8 use_raw;
     u8 *name_ptr;
     u8 *ptr;
+    u32 dir_start;
+    u16 dos_idx;
+    u16 retry;
+    u8 clash;
 
 
 
@@ -1198,6 +1202,7 @@ u8 fat_make_record(u8 *name, u32 dir_entry, u16 slen, u8 is_dir) {
 
 
     len32 = 0;
+    dos_idx = 0;
     if (use_raw) {
         sysMemSet(dos_name, ' ', 11);
         for (i = 0; i < str_len; i++)dos_name[i] = name_ptr[i];
@@ -1205,25 +1210,44 @@ u8 fat_make_record(u8 *name, u32 dir_entry, u16 slen, u8 is_dir) {
         len32 = str_len / 13;
         if (str_len % 13 != 0)len32++;
 
-        crc = fat_make_dos_name(name_ptr, dos_name, fat_dir_size);
+        /* Start of the short-name number: a hash of the name, so names with the
+         * same first characters rarely collide. The target directory is
+         * checked below, because fat_dir_size belongs to whichever directory
+         * happens to be loaded, not to this one. */
+        for (i = 0; name_ptr[i] != 0; i++)dos_idx = dos_idx * 31 + name_ptr[i];
     }
 
 
     attrib = is_dir ? 0x10 : 0x20;
 
-    sector = 0;
-    ptr = (u8 *) & fat_dat[512 - 32];
+    dir_start = dir_entry;
 
-    for (;;) {
-        resp = fat_next_dir_sector(&dir_entry, &sector, &in_clust);
-        if (resp)return resp;
+    for (retry = 0;; retry++) {
 
-        if (*ptr != 0)continue;
+        if (!use_raw)crc = fat_make_dos_name(name_ptr, dos_name, dos_idx + retry);
 
-        for (rec_idx = 0; rec_idx < 512; rec_idx += 32) {
-            if (fat_dat[rec_idx] == 0)break;
+        /* Find the first free slot, and on the way check that no entry in the
+         * directory already uses this short name. */
+        dir_entry = dir_start;
+        sector = 0;
+        clash = 0;
+
+        for (;;) {
+            resp = fat_next_dir_sector(&dir_entry, &sector, &in_clust);
+            if (resp)return resp;
+
+            for (rec_idx = 0; rec_idx < 512; rec_idx += 32) {
+                ptr = &fat_dat[rec_idx];
+                if (*ptr == 0)break;
+                if (use_raw || clash || *ptr == 0xE5 || ptr[0x0B] == 0x0F)continue;
+                for (i = 0; i < 11 && ptr[i] == dos_name[i]; i++);
+                if (i == 11)clash = 1;
+            }
+            if (rec_idx != 512)break;
         }
-        if (rec_idx != 512)break;
+
+        if (!clash)break;
+        if (retry == 999)return FAT_ERR_EXIST;
     }
 
 
@@ -1289,4 +1313,97 @@ u8 fat_make_dir(FatFullRecord *rec, u8 *name) {
 
 
     return resp;
+}
+
+/*
+ * Deletes a file: marks its directory entries (long-name entries and the short
+ * entry) as deleted and frees its cluster chain. rec must come from
+ * fat_get_full_record. The FSInfo free-cluster count is not updated.
+ */
+u8 fat_delete(FatFullRecord *rec) {
+
+    u8 resp;
+    u32 sector;
+    u32 last_sector;
+    u8 idx;
+    u8 last_idx;
+    u32 cluster;
+    u32 next;
+    u8 *ptr;
+
+    if (rec->is_dir)return FAT_ERR_NOT_FILE;
+
+    sector = rec->hdr_entry >> 4;
+    idx = rec->hdr_entry & 0x0F;
+    last_sector = rec->hdr_entry_8 >> 4;
+    last_idx = rec->hdr_entry_8 & 0x0F;
+
+    /* The long-name entries are consecutive. If the group crosses into a
+     * cluster that does not follow numerically, only mark the short entry; the
+     * orphaned long-name entries are ignored by readers. */
+    if (last_sector != sector && last_sector != sector + 1) {
+        sector = last_sector;
+        idx = last_idx;
+    }
+
+    for (;;) {
+
+        resp = fat_cache_read_dat(sector);
+        if (resp)return resp;
+
+        for (;;) {
+            fat_dat[(u16) idx * 32] = 0xE5;
+            if (sector == last_sector && idx == last_idx)break;
+            idx++;
+            if (idx == 16)break;
+        }
+
+        resp = fat_cache_save_data();
+        if (resp)return resp;
+
+        if (sector == last_sector)break;
+        sector++;
+        idx = 0;
+    }
+
+    cluster = rec->data_clsut;
+    if (cluster < 2)return 0;
+
+    for (;;) {
+
+        resp = fat_get_table_record(cluster, &next);
+        if (resp)return resp;
+
+        ptr = &fat_tab[(u16) (cluster & 127) * 4];
+        ptr[0] = 0;
+        ptr[1] = 0;
+        ptr[2] = 0;
+        ptr[3] &= 0xF0;
+
+        if (next < 2 || next == FAT_END_VAL || (next >> 7) != (cluster >> 7)) {
+            resp = fat_cache_save_tab();
+            if (resp)return resp;
+        }
+
+        if (next < 2 || next == FAT_END_VAL)break;
+        cluster = next;
+    }
+
+    return 0;
+}
+
+/*
+ * Sets the byte size stored in a file's directory entry. The clusters are not
+ * touched, so the size must not need more clusters than the file has.
+ */
+u8 fat_set_size(FatFullRecord *rec, u32 size) {
+
+    u8 resp;
+
+    resp = fat_cache_read_dat(rec->hdr_entry_8 >> 4);
+    if (resp)return resp;
+
+    fat_int_to_bytes_le(size, &fat_dat[(u16) (rec->hdr_entry_8 & 0x0F) * 32 + 0x1c]);
+
+    return fat_cache_save_data();
 }

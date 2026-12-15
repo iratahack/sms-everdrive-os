@@ -44,6 +44,8 @@ void fat_make_sync_name(u8 * dir, u8 *filename, u8 *ext, u8 *dst);
 u8 fat_open_file_by_name(u8 *name, FatFullRecord *rec, u16 wr_slen);
 u8 fat_write_file(u8 *src, u16 slen);
 u8 fat_make_dir(FatFullRecord *rec, u8 *name);
+u8 fat_delete(FatFullRecord *rec);
+u8 fat_set_size(FatFullRecord *rec, u32 size);
 u32 fat_cluster_to_sector(u32 cluster);
 void fat_bytes_to_int_le(u8 *src, u32 *dst);
 void fat_int_to_bytes_le(u32 src, u8 *dst);

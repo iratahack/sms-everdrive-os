@@ -38,6 +38,8 @@ u8 osSelectGame(FatFullRecord *rec);
 u8 osStartGame(void);
 void osSysInfo(void);
 void osFlashInfo(void);
+void osSdSpeedTest(void);
+void osFlashSpeedTest(void);
 void osAbout(void);
 u8 osSaveSram(void);
 void osCLeanGameSram(void);
@@ -154,12 +156,263 @@ void osUsbListener(void) {
 
 }
 
+/*
+ * Favorites. A favorite is a shortcut file /FAVORITE/<game name>.fav holding
+ * the absolute path of the game as its first line (see docs/favorites-spec.md).
+ */
+#define FAV_DIR "/FAVORITE"
+#define FAV_MAX_NAME 203 /* name + ".fav" must fit the 207 characters of FatFullRecord.name */
+#define FAV_NONE 0
+#define FAV_ADD 1
+#define FAV_REMOVE 2
+
+typedef struct {
+    u8 valid; /* 1 while the file menu was opened from a shortcut */
+    u32 hdr_entry;
+    u32 hdr_entry_8;
+    u32 data_clsut;
+} FavSrc;
+
+static FavSrc os_fav_src;
+
+u8 osRomMenu(FatFullRecord *rec);
+
+static u16 fav_len(u8 *str) {
+
+    u16 len = 0;
+    while (*str++ != 0)len++;
+    return len;
+}
+
+/* dst = "/FAVORITE/<name>.fav" */
+static void fav_make_name(u8 *dst, u8 *name) {
+
+    str_copy(FAV_DIR "/", dst);
+    str_append(dst, name);
+    str_append(dst, ".fav");
+}
+
+static void fav_message(const u8 *text) {
+
+    const u8 *msg[3];
+
+    msg[0] = "Favorites";
+    msg[1] = text;
+    msg[2] = 0;
+    guiDrawMenu(msg, 0);
+}
+
+/*
+ * Extracts the path from the first sector of a shortcut. buf and out may be the
+ * same buffer. CR and LF in any combination end the path, trailing blanks are
+ * cut. Returns 1 if out holds a valid absolute path of at most 255 characters.
+ */
+static u8 fav_parse_path(u8 *buf, u16 len, u8 *out) {
+
+    u16 si = 0;
+    u16 oi = 0;
+    u8 c;
+
+    if (len >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF)si = 3;
+    while (si < len && (buf[si] == (u8) '\r' || buf[si] == (u8) '\n'))si++;
+
+    for (; si < len; si++) {
+        c = buf[si];
+        if (c == (u8) '\r' || c == (u8) '\n' || c == 0)break;
+        if (oi == 255)return 0;
+        out[oi++] = c;
+    }
+
+    while (oi > 0 && (out[oi - 1] == (u8) ' ' || out[oi - 1] == (u8) '\t'))oi--;
+    out[oi] = 0;
+
+    if (oi < 2 || out[0] != (u8) '/')return 0;
+    return 1;
+}
+
+/* Deletes the shortcut that osShortcutOpen saved in os_fav_src. */
+static u8 fav_delete_src(void) {
+
+    u8 resp;
+    FatFullRecord *tmp = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
+
+    tmp->hdr_entry = os_fav_src.hdr_entry;
+    tmp->hdr_entry_8 = os_fav_src.hdr_entry_8;
+    tmp->data_clsut = os_fav_src.data_clsut;
+    tmp->is_dir = 0;
+    resp = fat_delete(tmp);
+
+    osReleaseRam(sizeof (FatFullRecord));
+    return resp;
+}
+
+/* FAV_NONE: the item is hidden, FAV_ADD, or FAV_REMOVE if a shortcut exists. */
+static u8 fav_state(FatFullRecord *rec) {
+
+    u8 resp;
+    u8 *path;
+    FatFullRecord *tmp;
+
+    if (os_fav_src.valid)return FAV_REMOVE;
+    if (!br_path_valid)return FAV_NONE;
+    if (fav_len(rec->name) > FAV_MAX_NAME)return FAV_ADD;
+
+    path = (u8 *) osMallocRam(256);
+    tmp = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
+    fav_make_name(path, rec->name);
+    resp = fat_open_file_by_name(path, tmp, 0);
+    osReleaseRam(sizeof (FatFullRecord));
+    osReleaseRam(256);
+
+    return resp == 0 ? FAV_REMOVE : FAV_ADD;
+}
+
+static u8 fav_remove(FatFullRecord *rec) {
+
+    u8 resp;
+    u8 *path;
+    FatFullRecord *tmp;
+
+    if (os_fav_src.valid)return fav_delete_src();
+
+    path = (u8 *) osMallocRam(256);
+    tmp = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
+    fav_make_name(path, rec->name);
+    resp = fat_open_file_by_name(path, tmp, 0);
+    if (resp == 0)resp = fat_delete(tmp);
+    osReleaseRam(sizeof (FatFullRecord));
+    osReleaseRam(256);
+
+    if (resp == FAT_ERR_NOT_EXIST || resp == FAT_ERR_PATH_NOT_EXIST)return 0;
+    return resp;
+}
+
+static u8 fav_add(FatFullRecord *rec) {
+
+    u8 resp;
+    u8 *buf;
+    u8 *name;
+    u8 *ptr;
+    u16 dir_len;
+    u16 text_len;
+    FatFullRecord *tmp;
+
+    if (fav_len(rec->name) > FAV_MAX_NAME) {
+        fav_message("Name too long");
+        return 0;
+    }
+
+    dir_len = fav_len(br_path);
+    text_len = dir_len + (dir_len == 1 ? 0 : 1) + fav_len(rec->name);
+    if (text_len > 255) {
+        fav_message("Path too long");
+        return 0;
+    }
+
+    buf = (u8 *) osMallocRam(512);
+    tmp = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
+
+    /* [0, 256): the text of the shortcut. [256, 512): the shortcut's own path,
+     * which is cleared again before the sector is written. */
+    sysMemSet(buf, 0, 512);
+    ptr = buf;
+    for (name = br_path; *name != 0; name++)*ptr++ = *name;
+    if (dir_len != 1)*ptr++ = (u8) '/';
+    for (name = rec->name; *name != 0; name++)*ptr++ = *name;
+    *ptr = (u8) '\n';
+    text_len++;
+
+    name = &buf[256];
+    fav_make_name(name, rec->name);
+
+    resp = fat_open_file_by_name(name, tmp, 1);
+    if (resp == FAT_ERR_PATH_NOT_EXIST) {
+        resp = fat_make_dir(tmp, FAV_DIR);
+        if (resp == 0)resp = fat_open_file_by_name(name, tmp, 1);
+    }
+
+    if (resp == 0) {
+        sysMemSet(&buf[256], 0, 256);
+        resp = fat_write_file(buf, 1);
+    }
+    if (resp == 0)resp = fat_set_size(tmp, text_len);
+
+    osReleaseRam(sizeof (FatFullRecord));
+    osReleaseRam(512);
+    return resp;
+}
+
+/*
+ * Opens a shortcut: resolves its path into rec and shows the ROM menu of the
+ * game it points to.
+ */
+static u8 osShortcutOpen(FatFullRecord *rec) {
+
+    u8 resp = 0;
+    u8 ok = 0;
+    u8 *buf;
+    u16 len;
+    const u8 *broken_str[] = {
+        "Broken shortcut", "Remove", "Cancel", 0
+    };
+
+    os_fav_src.hdr_entry = rec->hdr_entry;
+    os_fav_src.hdr_entry_8 = rec->hdr_entry_8;
+    os_fav_src.data_clsut = rec->data_clsut;
+
+    if (rec->size != 0) {
+
+        buf = (u8 *) osMallocRam(512);
+
+        resp = fat_open_file(rec, 0);
+        if (resp == 0)resp = fat_read(buf, 1, RAM);
+
+        if (resp == 0) {
+            len = rec->size > 512 ? 512 : (u16) rec->size;
+            if (fav_parse_path(buf, len, buf)) {
+                resp = fat_open_file_by_name(buf, rec, 0);
+                if (resp == 0 && !rec->is_dir)ok = 1;
+                if (resp == FAT_ERR_NOT_EXIST || resp == FAT_ERR_PATH_NOT_EXIST)resp = 0;
+            }
+        }
+
+        osReleaseRam(512);
+        if (resp)return resp;
+    }
+
+    if (!ok) {
+        resp = guiDrawMenu(broken_str, 0);
+        if (resp == 0)return fav_delete_src();
+        return 0;
+    }
+
+    os_fav_src.valid = 1;
+    resp = osRomMenu(rec);
+    os_fav_src.valid = 0;
+    return resp;
+}
+
 u8 osRomMenu(FatFullRecord *rec) {
 
     u8 resp = 0;
-    const u8 * rom_menu_str[] = {
-        "File Menu", "Load And Start", "Load Only", "Hex View", 0
-    };
+    u8 fav;
+    const u8 *rom_menu_str[6];
+
+    rom_menu_str[0] = "File Menu";
+    rom_menu_str[1] = "Load And Start";
+    rom_menu_str[2] = "Load Only";
+    rom_menu_str[3] = "Hex View";
+    rom_menu_str[4] = 0;
+    rom_menu_str[5] = 0;
+
+    /* Looks up the shortcut (this reloads fat_dir, which the browser rebuilds
+     * after the file menu), so do it before anything else is drawn. */
+    fav = fav_state(rec);
+    if (fav == FAV_ADD) {
+        rom_menu_str[4] = "Add to favorites";
+    } else if (fav == FAV_REMOVE) {
+        rom_menu_str[4] = "Remove from favorites";
+    }
 
     resp = guiDrawMenu(rom_menu_str, 0);
 
@@ -174,6 +427,10 @@ u8 osRomMenu(FatFullRecord *rec) {
     } else if (resp == 2) {
         resp = guiHexView(rec);
         return resp;
+    } else if (resp == 3 && fav == FAV_ADD) {
+        return fav_add(rec);
+    } else if (resp == 3 && fav == FAV_REMOVE) {
+        return fav_remove(rec);
     }
 
 
@@ -189,8 +446,12 @@ u8 osFileMenu(FatFullRecord *rec) {
     };
 
 
+    os_fav_src.valid = 0;
+
     if (str_extension(".mso", rec->name)) {
         return osUpdateMenu(rec);
+    } else if (str_extension(".fav", rec->name)) {
+        return osShortcutOpen(rec);
     } else if (str_extension(".txt", rec->name)) {
         return guiHexView(rec);
     } else if (str_extension_list(zip_list, rec->name)) {
@@ -230,7 +491,7 @@ u8 osMainMenu(void) {
 
     u8 selector;
     const u8 * menu_str[] = {
-        "Main Menu", "Start Game", "Device Info", "About", 0
+        "Main Menu", "Start Game", "Device Info", "SD Read Speed", "Flash Write Speed", "About", 0
     };
 
 
@@ -240,7 +501,9 @@ u8 osMainMenu(void) {
         selector = guiDrawMenu(menu_str, selector);
         if (selector == 0)osStartGame();
         if (selector == 1)osSysInfo();
-        if (selector == 2)osAbout();
+        if (selector == 2)osSdSpeedTest();
+        if (selector == 3)osFlashSpeedTest();
+        if (selector == 4)osAbout();
         if (selector == 0xff)break;
     }
 
@@ -382,6 +645,158 @@ void osFlashInfo(void) {
     }
 
     osReleaseRam(224);
+    gRepaint();
+    sysJoyWait();
+}
+
+/*
+ * Speed tests. The only clock is the VDP frame flag (bit 7 of the status port),
+ * which stays set until it is read. It is polled once after every slice of one
+ * sector, and a slice is shorter than a frame, so the polls count frames. The
+ * video standard is unknown, so results are shown for 60 Hz and 50 Hz.
+ */
+static u16 speed_frames;
+
+static void osSpeedTick(void) {
+    if (sysVdpStatus() & 0x80)speed_frames++;
+}
+
+static void osSpeedStart(void) {
+    sysVdpStatus(); /* clear a stale flag */
+    speed_frames = 0;
+}
+
+/* prints 4 rows from y: label, frames, KB/s and (flash only) us/byte */
+static u8 osSpeedResult(u8 *label, u16 sectors, u16 frames, u8 y, u8 us) {
+
+    u32 kb = sectors / 2;
+
+    gDrawString(label, 1, y++);
+    gDrawString("frames: ", 1, y++);
+    gAppendNum(frames);
+    if (frames == 0) {
+        gDrawString("too fast to measure", 1, y++);
+        return y;
+    }
+    gDrawString("KB/s: ", 1, y++);
+    gAppendNum(kb * 60 / frames);
+    gAppendString(" (60Hz) ");
+    gAppendNum(kb * 50 / frames);
+    gAppendString(" (50Hz)");
+    if (us) {
+        gDrawString("us/byte: ", 1, y++);
+        gAppendNum((u32) frames * 16667UL / ((u32) sectors * 512));
+        gAppendString(" (60Hz) ");
+        gAppendNum((u32) frames * 20000UL / ((u32) sectors * 512));
+        gAppendString(" (50Hz)");
+    }
+    return y;
+}
+
+#define SPEED_SEQ_SECTORS 512
+#define SPEED_RND_SECTORS 128
+
+void osSdSpeedTest(void) {
+
+    u8 *buf;
+    u8 resp = 0;
+    u16 i;
+    u16 f_seq = 0;
+    u16 f_rnd = 0;
+    u8 y;
+
+    gCleanScreen();
+    gSetPal(0);
+    gDrawString("SD read speed test", 1, 1);
+    gDrawString("Reading...", 1, 3);
+    gRepaint();
+
+    buf = (u8 *) osMallocRam(512);
+
+    /* one stream: every call continues the previous multi block read */
+    diskCloseRW();
+    osSpeedStart();
+    for (i = 0; i < SPEED_SEQ_SECTORS && resp == 0; i++) {
+        resp = diskReadToRam(i, buf, 1);
+        osSpeedTick();
+    }
+    f_seq = speed_frames;
+
+    /* every call skips a sector, so each one closes and reopens the stream */
+    if (resp == 0) {
+        diskCloseRW();
+        osSpeedStart();
+        for (i = 0; i < SPEED_RND_SECTORS && resp == 0; i++) {
+            resp = diskReadToRam(i * 2, buf, 1);
+            osSpeedTick();
+        }
+        f_rnd = speed_frames;
+    }
+    diskCloseRW();
+    osReleaseRam(512);
+
+    gCleanScreen();
+    gSetPal(0);
+    gDrawString("SD read speed test", 1, 1);
+    if (resp) {
+        guiPrintError(resp);
+    } else {
+        y = osSpeedResult("Sequential 256KB", SPEED_SEQ_SECTORS, f_seq, 3, 0);
+        y = osSpeedResult("Single sectors 64KB", SPEED_RND_SECTORS, f_rnd, y + 1, 0);
+    }
+    gRepaint();
+    sysJoyWait();
+}
+
+/*
+ * Erases the 64 KB block at flash 0x10000 (the staging block osUpdate uses)
+ * and fills it with the first 128 sectors of the card through the normal
+ * SD -> flash path. This destroys the loaded game if it is larger than 64 KB.
+ */
+void osFlashSpeedTest(void) {
+
+    u8 resp;
+    u16 i;
+    u16 addr;
+    u8 y;
+    const u8 * menu_str[] = {
+        "Flash Write Test", "Cancel", "Erase 64K, loaded game is lost", 0
+    };
+
+    gCleanScreen();
+    resp = guiDrawMenu(menu_str, 0);
+    if (resp != 1)return;
+
+    gCleanScreen();
+    gSetPal(0);
+    gDrawString("Flash write speed test", 1, 1);
+    gDrawString("Erase...", 1, 3);
+    gRepaint();
+    bi_flash_erase(0x10000, 1);
+
+    gDrawString("Write...", 1, 5);
+    gRepaint();
+
+    diskCloseRW();
+    addr = 128; /* sector 128 = flash 0x10000 */
+    resp = 0;
+    osSpeedStart();
+    for (i = 0; i < 128 && resp == 0; i++) {
+        resp = diskReadToRom(i, &addr, 1);
+        addr++;
+        osSpeedTick();
+    }
+    diskCloseRW();
+    bi_set_rom_bank(1);
+
+    gCleanScreen();
+    gSetPal(0);
+    gDrawString("Flash write speed test", 1, 1);
+    if (resp) {
+        guiPrintError(resp);
+    } else {
+        y = osSpeedResult("Write 64KB (erase excluded)", 128, speed_frames, 3, 1);
+    }
     gRepaint();
     sysJoyWait();
 }

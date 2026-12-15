@@ -11,6 +11,7 @@
 #include "types.h"
 
 u8 str_cmp_len(u8 *str1, u8 *str2, u8 len);
+u8 str_cmp_len_ncase(u8 *str1, u8 *str2, u8 len);
 u8 str_length(u8 *str);
 u8 str_extension(u8 *target, u8 *str);
 u8 str_eq_ncase(u8 *str1, u8 *str2);

@@ -55,7 +55,7 @@ clean_edmd:
 
 #******************************************************************************* SMS
 HOME_Z80=sdcc-4.6.0/bin
-CC_Z80=$(HOME_Z80)/sdcc	-mz80 --xram-loc 0xc000 --opt-code-speed --max-allocs-per-node 100000
+CC_Z80=$(HOME_Z80)/sdcc	-mz80 --xram-loc 0xc000 --opt-code-speed
 LINK_Z80=$(HOME_Z80)/sdcc -mz80  --data-loc 0xc000 --no-std-crt0
 
 

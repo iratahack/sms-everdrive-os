@@ -10,6 +10,22 @@ u8 str_cmp_len(u8 *str1, u8 *str2, u8 len) {
     return 1;
 }
 
+u8 str_cmp_len_ncase(u8 *str1, u8 *str2, u8 len) {
+
+    u8 val1;
+    u8 val2;
+
+    while (len--) {
+        val1 = *str1++;
+        val2 = *str2++;
+        if (val1 >= (u8) 'A' && val1 <= (u8) 'Z')val1 |= 0x20;
+        if (val2 >= (u8) 'A' && val2 <= (u8) 'Z')val2 |= 0x20;
+        if (val1 != val2)return 0;
+    }
+
+    return 1;
+}
+
 u8 str_length(u8 *str) {
 
     u8 len = 0;
