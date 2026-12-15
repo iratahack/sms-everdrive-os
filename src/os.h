@@ -35,18 +35,5 @@ u16 osGetTime(void);
 #define OS_MAX_DIR_SIZE 512
 #endif
 
-#ifdef CART_EDMD
-#define SYS_SMD
-#define MOTO_ORDER
-#define FAT_SEEK_STEP 1
-#define OS_MAX_DIR_SIZE 1024
-#endif
-
-#ifdef CART_GBX
-#define SYS_GBX
-#define FAT_SEEK_STEP 64
-#define OS_MAX_DIR_SIZE 1024
-#endif
-
 #endif	/* OS_H */
 

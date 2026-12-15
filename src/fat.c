@@ -12,14 +12,12 @@
 
 
 
-#define MOTO_CPU
 
 
 static const u8 lfn_char_struct[] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
 
 
 
-u32 fat_clust_num;
 u32 fat_entry;
 u32 fat_pbr_entry;
 u32 fat_dat_sector;
@@ -36,7 +34,6 @@ u8 fat_cluster_size_pow;
 u32 fat_first_free_clust;
 u32 fat_sub_dir_clust;
 u16 fat_dir_size;
-u8 fat_dir_is_root;
 
 u8 *fat_dat;
 u8 *fat_tab;
@@ -94,7 +91,6 @@ u8 fat_init(void) {
         return FAT_ERR_FAT16;
     } else {
         fat_bytes_to_int_le(&fat_dat[0x24], &fat_sectors_per_fat);
-        fat_clust_num = fat_sectors_per_fat * 128;
     }
 
     fat_reserved_sectors = fat_bytes_to_short(&fat_dat[0x0E]);
@@ -179,10 +175,8 @@ u8 fat_load_dir(u32 entry) {
     if (entry == 0) {
         sector = fat_root_entry;
         entry = 2;
-        fat_dir_is_root = 1;
         fat_sub_dir_clust = 0;
     } else {
-        fat_dir_is_root = 0;
         sector = fat_cluster_to_sector(entry);
 
         resp = fat_cache_read_dat(sector);
@@ -413,6 +407,22 @@ u8 fat_get_full_record(u32 hdr_entry, FatFullRecord *rec) {
 
 }
 
+/* sectors needed for size bytes (rounded up) */
+u16 fat_bytes_to_sectors(u32 size) {
+
+    u16 slen = size / 512;
+    if ((size & 511) != 0)slen++;
+    return slen;
+}
+
+/* clusters needed for slen sectors (rounded up) */
+u16 fat_sectors_to_clusters(u16 slen) {
+
+    u16 clen = slen >> fat_cluster_size_pow;
+    if ((slen & (fat_cluster_size - 1)) != 0)clen++;
+    return clen;
+}
+
 u8 fat_open_file(FatFullRecord *rec, u16 wr_slen) {
 
     u8 resp;
@@ -420,8 +430,7 @@ u8 fat_open_file(FatFullRecord *rec, u16 wr_slen) {
     if (rec->is_dir)return FAT_ERR_NOT_FILE;
 
     file.size = rec->size;
-    file.sec_available = file.size / 512;
-    if ((file.size & 511) != 0)file.sec_available++;
+    file.sec_available = fat_bytes_to_sectors(file.size);
 
     if (wr_slen > file.sec_available) {
         resp = fat_resize_file(rec, wr_slen);
@@ -436,8 +445,7 @@ u8 fat_open_file(FatFullRecord *rec, u16 wr_slen) {
     file.in_cluster = 0;
     file.size = rec->size;
     file.wr_slen = wr_slen ? 1 : 0;
-    file.sec_available = file.size / 512;
-    if ((file.size & 511) != 0)file.sec_available++;
+    file.sec_available = fat_bytes_to_sectors(file.size);
 
 
     return 0;
@@ -513,8 +521,7 @@ u8 fat_read(u8 *dst, u16 slen, u8 memory) {
 
 void fat_make_path_name(u8 *dst, u8 *dir, u8 *filename) {
 
-    dst[0] = 0;
-    str_append(dst, dir);
+    str_copy(dir, dst);
     if (str_length(dir) != 1)str_append(dst, "/");
     str_append(dst, filename);
 }
@@ -523,7 +530,6 @@ void fat_make_sync_name(u8 *dir, u8 *filename, u8 *ext, u8 *dst) {
 
     u8 ext_exist = 0;
     u8 *ptr;
-    dst[0] = 0;
 
     fat_make_path_name(dst, dir, filename);
     ptr = dst;
@@ -631,27 +637,13 @@ u8 fat_seek_record(u8 *name, FatFullRecord *rec, u32 *file_root, u8 dir) {
 void fat_bytes_to_int_le(u8 *src, u32 *dst) {
 
     
-#ifdef MOTO_ORDER
-    ((u8 *) dst)[3] = *src++;
-    ((u8 *) dst)[2] = *src++;
-    ((u8 *) dst)[1] = *src++;
-    ((u8 *) dst)[0] = *src++;
-#else
     *dst = *(u32 *) src;
-#endif
     
 }
 
 void fat_int_to_bytes_le(u32 src, u8 *dst) {
 
-#ifdef MOTO_ORDER
-    *dst++ = src & 0xff;
-    *dst++ = (src >> 8) & 0xff;
-    *dst++ = ((u32) src >> 16) & 0xff;
-    *dst++ = ((u32) src >> 24) & 0xff;
-#else    
     *(u32 *) dst = src;
-#endif
     
 }
 
@@ -805,7 +797,6 @@ u8 fat_resize_file(FatFullRecord *rec, u16 slen) {
     u8 *ptr;
     u16 old_clen;
     u16 new_clen;
-    u16 old_slen;
     u32 end_cluster;
 
     new_size = (u32) slen * 512;
@@ -830,16 +821,8 @@ u8 fat_resize_file(FatFullRecord *rec, u16 slen) {
     if (resp)return resp;
 
 
-    old_slen = rec->size / 512;
-    if ((rec->size & 511) != 0)old_slen++;
-
-    //old_clen = old_slen / fat_cluster_size;
-    old_clen = old_slen >> fat_cluster_size_pow;
-    if ((old_slen & (fat_cluster_size - 1)) != 0)old_clen++;
-
-    //new_clen = slen / fat_cluster_size;
-    new_clen = slen >> fat_cluster_size_pow;
-    if ((slen & (fat_cluster_size - 1)) != 0)new_clen++;
+    old_clen = fat_sectors_to_clusters(fat_bytes_to_sectors(rec->size));
+    new_clen = fat_sectors_to_clusters(slen);
 
 
     if (old_clen == new_clen)return 0;

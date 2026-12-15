@@ -125,7 +125,6 @@ BCFG_RAM_NROM = 8
 .globl _bi_flash_erase
 .globl _bi_flash_probe
 .globl _bi_usb_rd_busy
-.globl _bi_usb_wr_busy
 .globl _bi_usb_rd_byte
 .globl _bi_usb_wr_byte
 .globl _bi_spi_to_rom
@@ -312,12 +311,6 @@ err_fe:
 _bi_usb_rd_busy:
     ld a, (REG_STATE)
     and a, #ST_FIFO_RD_BUSY
-    ld l, a
-    ret
-
-_bi_usb_wr_busy:
-    ld a, (REG_STATE)
-    and a, #ST_FIFO_WR_BUSY
     ld l, a
     ret
 

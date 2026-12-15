@@ -14,9 +14,6 @@
 
 //******************************************************************************sega spec
 void gSetPal(u16 pal);
-void gSetPlan(u16 plan);
-void gCleanPlan(u16 plan);
-void sysInitZ80(void);
 //******************************************************************************
 
 
@@ -48,9 +45,6 @@ void gDrawStringMl(u8 *str, u8 x, u8 y, u16 len);
 void gMoveXY(s8 x, s8 y);
 void gAppendChar(u8 str);
 void gDrawNum(u32 num, u8 x, u8 y);
-void gCopyActiveToRam(u16 *buff);
-void gCopyRamToBack(u16 *buff);
-void gDrawCursor(u8 *str, u16 x, u16 y);
 u8 gScreenW(void);
 u8 gScreenH(void);
 
@@ -61,30 +55,11 @@ void guiDrawForm(u16 x, u16 y, u16 w, u16 h);
 u8 guiHexView(FatFullRecord *rec);
 u8 guiGetMaxRows(void);
 
-u8 sysGetRomRegion(u8 *rom_hdr);
 void sysMemSet(void *dst, u8 val, u16 len) ASM_ABI;
-void sysMemCopy(u8 *src, u8 *dst, u16 len) ASM_ABI;
+u8 sysMemIsFill(void *src, u8 val, u16 len) ASM_ABI;
 
 
 extern u16 joy;
-
-#ifdef SYS_SMD
-#define JOY_B   0x0040
-#define JOY_A   0x0010
-#define JOY_SEL 0x0020
-#define JOY_STA 0x0080
-#define JOY_U   0x0001
-#define JOY_D   0x0002
-#define JOY_L   0x0004
-#define JOY_R   0x0008
-
-#define REGION_J 0x00
-#define REGION_MULTI 0x40
-#define REGION_U 0x80
-#define REGION_E 0xC0
-#define REGION_J_PAL 0x40
-#endif
-
 
 #ifdef SYS_SMS
 #define JOY_B   0x0010
@@ -95,29 +70,6 @@ extern u16 joy;
 #define JOY_D   0x0002
 #define JOY_L   0x0004
 #define JOY_R   0x0008
-#endif
-
-
-#ifdef SYS_GBX
-#define JOY_B   0x0002
-#define JOY_A   0x0001
-#define JOY_SEL 0x0004
-#define JOY_STA 0x0008
-#define JOY_U   0x0040
-#define JOY_D   0x0080
-#define JOY_L   0x0020
-#define JOY_R   0x0010
-
-typedef struct {
-    u8 mapper;
-    u8 rom_size;
-    u8 ram_size;
-    u8 sav_ram;
-    u8 swap_keys;
-    u8 rom_name[208];
-    u16 crc;
-} Options;
-
 #endif
 
 

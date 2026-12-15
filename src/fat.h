@@ -47,6 +47,8 @@ u8 fat_make_dir(FatFullRecord *rec, u8 *name);
 u8 fat_delete(FatFullRecord *rec);
 u8 fat_set_size(FatFullRecord *rec, u32 size);
 u32 fat_cluster_to_sector(u32 cluster);
+u16 fat_bytes_to_sectors(u32 size);
+u16 fat_sectors_to_clusters(u16 slen);
 void fat_bytes_to_int_le(u8 *src, u32 *dst);
 void fat_int_to_bytes_le(u32 src, u8 *dst);
 

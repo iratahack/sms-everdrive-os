@@ -27,9 +27,6 @@ typedef struct {
 } RomInfo;
 
 
-void bi_update_os_usb(void);
-
-
 void bi_set_rom_bank(u8 bank) ASM_ABI;
 void bi_set_ram_bank(u8 bank) ASM_ABI;
 
@@ -41,6 +38,7 @@ void osFlashInfo(void);
 void osSdSpeedTest(void);
 void osFlashSpeedTest(void);
 void osAbout(void);
+static void osDrawTitle(const u8 *title);
 u8 osSaveSram(void);
 void osCLeanGameSram(void);
 u8 osLoadSram(void);
@@ -113,10 +111,6 @@ u8 osInit(void) {
     return 0;
 }
 
-u8 osUsbListene2r(void) {
-    return 0;
-}
-
 void osUsbListener(void) {
 
     u8 cmd;
@@ -144,14 +138,6 @@ void osUsbListener(void) {
             //usbWriteOS();
             osUpdateUsb();
             break;
-        case 's':
-            //FIFO_WR_BUSY;
-            //FIFO_PORT = OS_VERSION;
-            break;
-        case 'f':
-            //FIFO_WR_BUSY;
-            //*fifo_port = FIRM_VERSION;
-            break;
     }
 
 }
@@ -177,18 +163,10 @@ static FavSrc os_fav_src;
 
 u8 osRomMenu(FatFullRecord *rec);
 
-static u16 fav_len(u8 *str) {
-
-    u16 len = 0;
-    while (*str++ != 0)len++;
-    return len;
-}
-
 /* dst = "/FAVORITE/<name>.fav" */
 static void fav_make_name(u8 *dst, u8 *name) {
 
-    str_copy(FAV_DIR "/", dst);
-    str_append(dst, name);
+    fat_make_path_name(dst, FAV_DIR, name);
     str_append(dst, ".fav");
 }
 
@@ -246,42 +224,38 @@ static u8 fav_delete_src(void) {
     return resp;
 }
 
+/* Looks up the shortcut of rec. Returns 0 if it exists (and deletes it if del). */
+static u8 fav_find(FatFullRecord *rec, u8 del) {
+
+    u8 resp;
+    u8 *path = (u8 *) osMallocRam(256);
+    FatFullRecord *tmp = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
+
+    fav_make_name(path, rec->name);
+    resp = fat_open_file_by_name(path, tmp, 0);
+    if (resp == 0 && del)resp = fat_delete(tmp);
+    osReleaseRam(sizeof (FatFullRecord));
+    osReleaseRam(256);
+    return resp;
+}
+
 /* FAV_NONE: the item is hidden, FAV_ADD, or FAV_REMOVE if a shortcut exists. */
 static u8 fav_state(FatFullRecord *rec) {
 
-    u8 resp;
-    u8 *path;
-    FatFullRecord *tmp;
-
     if (os_fav_src.valid)return FAV_REMOVE;
     if (!br_path_valid)return FAV_NONE;
-    if (fav_len(rec->name) > FAV_MAX_NAME)return FAV_ADD;
+    if (str_length(rec->name) > FAV_MAX_NAME)return FAV_ADD;
 
-    path = (u8 *) osMallocRam(256);
-    tmp = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
-    fav_make_name(path, rec->name);
-    resp = fat_open_file_by_name(path, tmp, 0);
-    osReleaseRam(sizeof (FatFullRecord));
-    osReleaseRam(256);
-
-    return resp == 0 ? FAV_REMOVE : FAV_ADD;
+    return fav_find(rec, 0) == 0 ? FAV_REMOVE : FAV_ADD;
 }
 
 static u8 fav_remove(FatFullRecord *rec) {
 
     u8 resp;
-    u8 *path;
-    FatFullRecord *tmp;
 
     if (os_fav_src.valid)return fav_delete_src();
 
-    path = (u8 *) osMallocRam(256);
-    tmp = (FatFullRecord *) osMallocRam(sizeof (FatFullRecord));
-    fav_make_name(path, rec->name);
-    resp = fat_open_file_by_name(path, tmp, 0);
-    if (resp == 0)resp = fat_delete(tmp);
-    osReleaseRam(sizeof (FatFullRecord));
-    osReleaseRam(256);
+    resp = fav_find(rec, 1);
 
     if (resp == FAT_ERR_NOT_EXIST || resp == FAT_ERR_PATH_NOT_EXIST)return 0;
     return resp;
@@ -297,13 +271,13 @@ static u8 fav_add(FatFullRecord *rec) {
     u16 text_len;
     FatFullRecord *tmp;
 
-    if (fav_len(rec->name) > FAV_MAX_NAME) {
+    if (str_length(rec->name) > FAV_MAX_NAME) {
         fav_message("Name too long");
         return 0;
     }
 
-    dir_len = fav_len(br_path);
-    text_len = dir_len + (dir_len == 1 ? 0 : 1) + fav_len(rec->name);
+    dir_len = str_length(br_path);
+    text_len = dir_len + (dir_len == 1 ? 0 : 1) + str_length(rec->name);
     if (text_len > 255) {
         fav_message("Path too long");
         return 0;
@@ -603,9 +577,7 @@ void osFlashInfo(void) {
         }
     }
 
-    gCleanScreen();
-    gSetPal(0);
-    gDrawString("Flash probe", 1, 1);
+    osDrawTitle("Flash probe");
     gDrawString("ID 0-7 (aaa/555):", 1, 3);
     osFlashHexRow(buf, 4);
     gDrawString("ID 0-7 (5555/2aaa):", 1, 5);
@@ -647,6 +619,14 @@ void osFlashInfo(void) {
     osReleaseRam(224);
     gRepaint();
     sysJoyWait();
+}
+
+/* clears the screen and draws a title on the first row */
+static void osDrawTitle(const u8 *title) {
+
+    gCleanScreen();
+    gSetPal(0);
+    gDrawString((u8 *) title, 1, 1);
 }
 
 /*
@@ -705,9 +685,7 @@ void osSdSpeedTest(void) {
     u16 f_rnd = 0;
     u8 y;
 
-    gCleanScreen();
-    gSetPal(0);
-    gDrawString("SD read speed test", 1, 1);
+    osDrawTitle("SD read speed test");
     gDrawString("Reading...", 1, 3);
     gRepaint();
 
@@ -735,9 +713,7 @@ void osSdSpeedTest(void) {
     diskCloseRW();
     osReleaseRam(512);
 
-    gCleanScreen();
-    gSetPal(0);
-    gDrawString("SD read speed test", 1, 1);
+    osDrawTitle("SD read speed test");
     if (resp) {
         guiPrintError(resp);
     } else {
@@ -767,9 +743,7 @@ void osFlashSpeedTest(void) {
     resp = guiDrawMenu(menu_str, 0);
     if (resp != 1)return;
 
-    gCleanScreen();
-    gSetPal(0);
-    gDrawString("Flash write speed test", 1, 1);
+    osDrawTitle("Flash write speed test");
     gDrawString("Erase...", 1, 3);
     gRepaint();
     bi_flash_erase(0x10000, 1);
@@ -789,9 +763,7 @@ void osFlashSpeedTest(void) {
     diskCloseRW();
     bi_set_rom_bank(1);
 
-    gCleanScreen();
-    gSetPal(0);
-    gDrawString("Flash write speed test", 1, 1);
+    osDrawTitle("Flash write speed test");
     if (resp) {
         guiPrintError(resp);
     } else {
@@ -937,16 +909,6 @@ void osSetRomCfg(u8 *name) {
     rom_inf->run_cfg = run_cfg;
     bi_set_rom_bank(1);
 
-    /*
-    if ((run_cfg & CFG_CDM_MAP)) {
-        gConsPrint("CDM MAPPER");
-    }
-
-    if ((run_cfg & CFG_SMS_MODE)) {
-        gConsPrint("SMS MODE");
-    } else {
-        gConsPrint("GG MODE");
-    }*/
 
 }
 
@@ -1028,19 +990,13 @@ u8 osSelectGame(FatFullRecord *rec) {
 u8 _osSaveSram(FatFullRecord *rec) {
 
     u16 resp;
-    u16 i;
     u8 *sram_ptr = (u8 *) 0x8000;
 
     bi_set_ram_bank(1);
     if (rom_inf->file_name[0] == 0)return 0;
 
     bi_set_ram_bank(0);
-    for (i = 0; i < OS_SAVE_FILE_SIZE; i++) {
-        if (*sram_ptr++ != OS_EMPTY_RAM_BYTE)break;
-    }
-    sram_ptr = (u8 *) 0x8000;
-
-    if (i == OS_SAVE_FILE_SIZE)return 0;
+    if (sysMemIsFill(sram_ptr, OS_EMPTY_RAM_BYTE, OS_SAVE_FILE_SIZE))return 0;
 
     gConsPrint("Backup save RAM...");
     gRepaint();
@@ -1119,11 +1075,8 @@ u8 osLoadSram(void) {
 
 void osCLeanGameSram(void) {
 
-    u16 i;
-    u8 *sram_ptr = (u8 *) 0x8000;
-
     bi_set_ram_bank(0);
-    for (i = 0; i < OS_SAVE_FILE_SIZE; i++)*sram_ptr++ = OS_EMPTY_RAM_BYTE;
+    sysMemSet((u8 *) 0x8000, OS_EMPTY_RAM_BYTE, OS_SAVE_FILE_SIZE);
     bi_set_rom_bank(1);
 }
 
@@ -1150,6 +1103,13 @@ u8 osSaveRamMenu(FatFullRecord *rec) {
     return 0;
 }
 
+/* sectors needed for size bytes, at most the SRAM file size */
+static u16 osSramSectors(u32 size) {
+
+    if (size >= OS_SAVE_FILE_SIZE)return OS_SAVE_FILE_SIZE / 512;
+    return fat_bytes_to_sectors(size);
+}
+
 u8 osFileToSram(FatFullRecord *rec) {
 
     u16 resp;
@@ -1158,9 +1118,7 @@ u8 osFileToSram(FatFullRecord *rec) {
     resp = fat_open_file(rec, 0);
     if (resp)return resp;
 
-    len = rec->size / 512;
-    if (rec->size % 512 != 0)len++;
-    if (len > OS_SAVE_FILE_SIZE / 512)len = OS_SAVE_FILE_SIZE / 512;
+    len = osSramSectors(rec->size);
 
     bi_set_ram_bank(0);
     resp = fat_read((u8 *) 0x8000, len, RAM);
@@ -1176,12 +1134,7 @@ u8 osSramToFile(FatFullRecord *rec) {
     u16 len;
 
 
-    if (rec->size < OS_SAVE_FILE_SIZE) {
-        len = rec->size / 512;
-        if (rec->size % 512 != 0)len++;
-    } else {
-        len = OS_SAVE_FILE_SIZE / 512;
-    }
+    len = osSramSectors(rec->size);
 
     resp = fat_open_file(rec, len);
     if (resp)return resp;
@@ -1246,16 +1199,21 @@ u8 osUpdate(FatFullRecord *rec) {
     return 0;
 }
 
-void osSelectGameUsb(void) {
-
-    u8 wr_len;
-    u16 addr;
+static void osUsbLoadingScreen(void) {
 
     gSetPal(0);
     gCleanScreen();
     gSetXY(0, 2);
     gConsPrint("USB loading...");
     gRepaint();
+}
+
+void osSelectGameUsb(void) {
+
+    u8 wr_len;
+    u16 addr;
+
+    osUsbLoadingScreen();
     wr_len = bi_usb_rd_byte();
     if (wr_len > 16 || wr_len == 0)return;
 
@@ -1292,35 +1250,12 @@ void osSelectGameUsb(void) {
     bi_set_rom_bank(1);
     osLoadSram();
 
-
-    /*
-        vdpDrawConsStr("game upload", PAL1);
-        vdp_repaint();
-        FIFO_RD_BUSY;
-        r_write_len = FIFO_PORT;
-        if (r_write_len > 16) {
-            FIFO_WR_BUSY;
-            FIFO_PORT = 'e';
-        }
-        vdpDrawConsStr("erase...", PAL1);
-        vdp_repaint();
-        eprErase(0x100000, r_write_len);
-        FIFO_WR_BUSY;
-        FIFO_PORT = 'k';
-        vdpDrawConsStr("write...", PAL1);
-        vdp_repaint();
-        r_usb_game_load();
-        startGame();*/
 }
 
 void osUpdateUsb(void) {
 
     u16 addr;
-    gSetPal(0);
-    gCleanScreen();
-    gSetXY(0, 2);
-    gConsPrint("USB loading...");
-    gRepaint();
+    osUsbLoadingScreen();
 
 
     bi_flash_erase(0x10000, 1);

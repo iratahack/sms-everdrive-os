@@ -296,14 +296,6 @@ void gAppendChar(u8 str) {
     gfx_buff[g_ptr++] = str | (g_current_pal << 8);
 }
 
-void gCopyActiveToRam(u16 *buff) {
-    buff;
-}
-
-void gCopyRamToBack(u16 *buff) {
-    buff;
-}
-
 void guiPrintError(u8 code) {
 
     gCleanScreen();
@@ -612,11 +604,6 @@ u8 guiHexView(FatFullRecord *rec) {
 
 u8 guiGetMaxRows(void) {
     return SYS_BR_ROWS;
-}
-
-u8 sysGetRomRegion(u8 *rom_hdr) {
-    rom_hdr;
-    return 0;
 }
 
 u8 gScreenW(void) {

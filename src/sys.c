@@ -1,5 +1,6 @@
 
 #include "sys.h"
+#include "str.h"
 
 void gDrawString(u8 *str, u8 x, u8 y) {
 
@@ -9,10 +10,7 @@ void gDrawString(u8 *str, u8 x, u8 y) {
 
 void gDrawStringCx(u8 *str, u8 y) {
 
-    u16 x = 0;
-    while (str[x] != 0)x++;
-    x = (gScreenW() - x) / 2;
-    gDrawString(str, x, y);
+    gDrawString(str, (gScreenW() - str_length(str)) / 2, y);
 }
 
 void gAppendNum(u32 num) {
@@ -78,32 +76,3 @@ void gDrawNum(u32 num, u8 x, u8 y) {
     gSetXY(x, y);
     gAppendNum(num);
 }
-
-void sysDrawFileSize(u32 size, u16 x, u16 y) {
-
-    if (size < 1024) {
-        gDrawNum(size, x, y);
-        gAppendChar((u8) 'B');
-    } else if (size < 0x100000) {
-        gDrawNum(size / 1024, x, y);
-        gAppendChar((u8) 'K');
-    } else {
-        gDrawNum(size / 0x100000, x, y);
-        gAppendChar((u8) 'M');
-    }
-}
-
-void gDrawCursor(u8 *str, u16 x, u16 y) {
-
-    static u16 cursor_strobe;
-
-    cursor_strobe++;
-
-    if ((cursor_strobe & 15) < 8) {
-        gDrawString(str, x, y);
-    } else {
-        gDrawString(" ", x, y);
-    }
-
-}
-

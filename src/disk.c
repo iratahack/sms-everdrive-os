@@ -9,22 +9,13 @@
 #define CMD1  0x41    /*brings card out of idle state*/
 #define CMD8  0x48    /*Reserved*/
 #define CMD12 0x4C    /*stop transmission on multiple block read*/
-#define CMD17 0x51    /*read single block*/
 #define CMD18 0x52    /*read multiple block*/
 #define CMD58 0x7A    /*reads the OCR register*/
 #define CMD55 0x77
 #define CMD41 0x69
-#define CMD23 0x57
-#define CMD24 0x58    /*writes a single block*/
 #define CMD25 0x59    /*writes a single block*/
-#define	ACMD23 (23 | 0x80)
 #define SD_V2 2
-#define SD_HC 1
 
-#define DISK_CFG_SS 1
-#define DISK_CFG_SPEED 2
-#define DISK_CFG_16BIT 4
-#define DISK_CFG_AREAD 8
 
 #define WAIT_LEN 2048
 
@@ -117,19 +108,7 @@ u8 diskCmdFast(u8 cmd, u32 arg) {
 u8 diskInit(void) {
 
     u16 i;
-    u8 cmd;
     u8 resp;
-
-#ifdef CART_GBX
-    
-    if (bi_card_type != 0xff) {
-        bi_spi_speed_on();
-        disk_addr = 1;
-        disk_init_ok = 1;
-        diskCloseRW();
-        return 0;
-    }
-#endif       
 
     disk_init_ok = 0;
     bi_card_type = 0;
@@ -139,13 +118,6 @@ u8 diskInit(void) {
 
     for (i = 0; i < 32; i++)bi_spi(0xff);
 
-    /*i = 0;
-    resp = 0;
-    while (resp != 1 && i++ < 2) {
-        resp = diskCmd(CMD0, 0);
-    }
-
-    if (resp != 1)return DISK_ERR_INIT + 0;*/
     resp = diskStop(1);
     if (resp)return resp;
 
@@ -181,13 +153,10 @@ u8 diskInit(void) {
     } else {
 
 
-        i = 0;
-
         resp = diskCmd(CMD55, 0);
         if (resp == 0xff)return DISK_ERR_INIT + 6;
         resp = diskCmd(CMD41, 0);
         if (resp == 0xff)return DISK_ERR_INIT + 7;
-        cmd = resp;
 
         for (i = 0; i < WAIT_LEN; i++) {
             if (resp < 1) {
@@ -234,9 +203,10 @@ u8 diskOpenRead(u32 saddr) {
     return 0;
 }
 
-u8 diskReadToRam(u32 sd_addr, void *dst, u16 slen) {
+/* positions the open multi-block read at sd_addr and advances it by slen */
+static u8 diskSeekRead(u32 sd_addr, u16 slen) {
 
-    u8 resp = 0;
+    u8 resp;
 
     if (sd_addr != disk_addr) {
         diskCloseRW();
@@ -246,6 +216,13 @@ u8 diskReadToRam(u32 sd_addr, void *dst, u16 slen) {
     }
 
     disk_addr += slen;
+    return 0;
+}
+
+u8 diskReadToRam(u32 sd_addr, void *dst, u16 slen) {
+
+    u8 resp = diskSeekRead(sd_addr, slen);
+    if (resp)return resp;
 
     resp = bi_spi_to_ram(dst, slen);
     if (resp)bi_ss_off();
@@ -255,22 +232,13 @@ u8 diskReadToRam(u32 sd_addr, void *dst, u16 slen) {
 
 u8 diskReadToRom(u32 sd_addr, void *dst, u16 slen) {
 
-    u8 resp = 0;
-
-    if (sd_addr != disk_addr) {
-        diskCloseRW();
-        resp = diskOpenRead(sd_addr);
-        if (resp)return resp;
-        disk_addr = sd_addr;
-    }
-
-    disk_addr += slen;
+    u8 resp = diskSeekRead(sd_addr, slen);
+    if (resp)return resp;
 
     resp = bi_spi_to_rom(dst, slen);
     if (resp)bi_ss_off();
 
     return resp;
-
 }
 
 void diskCloseRW(void) {

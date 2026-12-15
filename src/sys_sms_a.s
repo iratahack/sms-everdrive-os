@@ -137,21 +137,34 @@ _sysMemSet:
     pop ix
     ret
 
-.globl _sysMemCopy
-_sysMemCopy:
+; u8 sysMemIsFill(void *src, u8 val, u16 len): 1 if all len bytes equal val
+.globl _sysMemIsFill
+_sysMemIsFill:
     push ix
     ld	ix,#0
     add	ix,sp
 
     ld l, 4(ix)
     ld h, 5(ix)
-    ld e, 6(ix)
-    ld d, 7(ix)
-    ld c, 8(ix)
-    ld b, 9(ix)
-    
-    ldir
+    ld a, 6(ix)
+    ld c, 7(ix)
+    ld b, 8(ix)
 
+    ld d, a
+    ld a, b
+    or c
+    ld a, d
+    jr z, memfill_yes
+memfill_loop:
+    cpi
+    jr nz, memfill_no
+    jp pe, memfill_loop
+memfill_yes:
+    ld l, #1
+    pop ix
+    ret
+memfill_no:
+    ld l, #0
     pop ix
     ret
 
