@@ -19,6 +19,17 @@
 .org	0x66
     reti
 
+; RAM map: the data (_DATA, _INITIALIZED) starts at 0xC000, the stack grows down
+; from STACK_TOP. STACK_SIZE bytes below STACK_TOP are reserved for it
+; (STACK_BOTTOM..STACK_TOP). Everything between the end of the data
+; (_bi_ram_end) and STACK_BOTTOM is the osMallocRam pool. sms_rst fills the
+; reserved stack with STACK_FILL so _bi_stack_used can report how deep the stack
+; has been (a high-water mark). Measured peak so far: 212 bytes.
+STACK_TOP = 0xDFF0
+STACK_SIZE = 512
+STACK_FILL = 0xAA
+STACK_BOTTOM = STACK_TOP - STACK_SIZE
+
 .org 0x80
 .ascii "EDOS"
 .area	_CODE
@@ -47,12 +58,13 @@ VDP_CRAM = 0b11000000
 .globl s__INITIALIZED
 .globl s__INITIALIZER
 .globl l__INITIALIZER
+.globl l__INITIALIZED
 
 ; No crt0 is linked (--no-std-crt0), so do what its gsinit would do:
 ; clear _DATA and copy the initial values of initialized globals into RAM.
 sms_rst:
     di
-    ld sp, #0xDFF0
+    ld sp, #STACK_TOP
     ld a, (0xc000)          ; must be read before _DATA is cleared
     push af                 ; keep it on the stack (outside _DATA)
 
@@ -79,6 +91,13 @@ sms_rst:
 3$:
     pop af
     ld (_cart_3e), a
+
+    ; mark the stack watermark area (the stack is empty here)
+    ld hl, #STACK_BOTTOM
+    ld de, #STACK_BOTTOM + 1
+    ld bc, #STACK_SIZE - 1
+    ld (hl), #STACK_FILL
+    ldir
     jp _main
 
 ;ram regs. write only
@@ -87,9 +106,6 @@ REG_KEY = 0xfff9
 REG_BNK_CFG0 = 0xfffa
 REG_BNK_CFG1 = 0xfffb
 REG_BNK_CFG2 = 0xfffc
-
-; size of the RAM buffer _spi_to_rom_code, must match os_msed.c
-SPIROM_BUF = 128
 
 REG_SPI = 0x7f00
 REG_STATE = 0x7f01
@@ -135,6 +151,10 @@ BCFG_RAM_NROM = 8
 .globl _bi_ram_to_spi
 .globl _bi_is_gg_cart
 .globl _bi_install_os
+.globl _bi_stack_size
+.globl _bi_stack_used
+.globl _bi_ram_end
+.globl _bi_stack_bottom
 .globl _bi_usb_to_rom
 
 .globl _flash_erase_code
@@ -157,36 +177,14 @@ _bi_init:
 
     ld a, #BCFG_ROM_BANK
     ld (REG_BNK_CFG2), a
-    
-    ld hl, #bi_flash_erase_code
-    ld de, #_flash_erase_code
-    ld bc, #128
-    ldir
-
-    ld hl, #bi_flash_probe_code
-    ld de, #_flash_probe_code
-    ld bc, #256
-    ldir
-
-    ld hl, #bi_spi_to_rom_code
-    ld de, #_spi_to_rom_code
-    ld bc, #SPIROM_BUF
-    ldir
-
-    ld hl, #bi_usb_to_rom_code
-    ld de, #_usb_to_rom_code
-    ld bc, #128
-    ldir
 
     ret
 
 _bi_spi_q:
 _bi_spi:
-    push ix
-    ld	ix,#0
-    add	ix,sp
-    
-    ld a, 4(ix)
+    ld hl, #2
+    add hl, sp
+    ld a, (hl)
     ld (REG_SPI), a
 1$:
     ld a, (REG_STATE)
@@ -194,8 +192,6 @@ _bi_spi:
     jr c, 1$
     ld a, (REG_SPI)
     ld l, a
-
-    pop ix
     ret
 
 _bi_spi_qq:
@@ -352,6 +348,9 @@ _bi_flash_erase:
     ld b, 8(ix)
 
     jp _flash_erase_code
+; RAM routines: the bytes live in _INITIALIZER (flash) and sms_rst copies them to
+; their _INITIALIZED RAM labels (declared at the end of this file) at reset.
+.area _INITIALIZER
 bi_flash_erase_code:
     ld a, #0xaa
     ld (0x8aaa), a
@@ -387,6 +386,8 @@ bi_flash_erase_code:
 
     pop ix
     ret
+bi_flash_erase_code_end:
+.area _CODE
 
 ;void bi_flash_probe(u8 *buf);
 ; Read only probe of the flash chip, writes 224 bytes to buf:
@@ -411,6 +412,7 @@ _bi_flash_probe:
     ld (0xffff), a
 
     jp _flash_probe_code
+.area _INITIALIZER
 bi_flash_probe_code:
 ;autoselect, 0xaaa / 0x555
     ld a, #0xaa
@@ -511,6 +513,8 @@ bi_flash_probe_code:
 
     pop ix
     ret
+bi_flash_probe_code_end:
+.area _CODE
 
 ;u8 bi_spi_to_rom(void *addr, u16 slen);
 _bi_spi_to_rom:
@@ -584,6 +588,7 @@ _bi_spi_to_rom:
 ;            0xffff bank register is incremented and HL is reset to 0x8000.
 ; Uses: A, C, AF'
 ;===============================================================================
+.area _INITIALIZER
 bi_spi_to_rom_code:
 
     ; --- enter flash unlock bypass mode -------------------------------------
@@ -678,14 +683,45 @@ spirom_wait_last:
 spirom_done:
     ret
 bi_spi_to_rom_code_end:
-
-; the routine is copied into a SPIROM_BUF byte RAM buffer
-.ifgt bi_spi_to_rom_code_end - bi_spi_to_rom_code - SPIROM_BUF
-    .error 1
-.endif
+.area _CODE
 
 
 
+
+; u16 bi_ram_end(void): first byte after the data, from the linker symbols
+_bi_ram_end:
+    ld hl, #s__INITIALIZED
+    ld de, #l__INITIALIZED
+    add hl, de
+    ret
+
+; u16 bi_stack_bottom(void): lowest address of the stack reserve
+_bi_stack_bottom:
+    ld hl, #STACK_BOTTOM
+    ret
+
+; u16 bi_stack_size(void): size of the watermark area
+_bi_stack_size:
+    ld hl, #STACK_SIZE
+    ret
+
+; u16 bi_stack_used(void): bytes of the area that were overwritten, counted from
+; the highest address down to the deepest changed byte
+_bi_stack_used:
+    ld hl, #STACK_BOTTOM
+    ld bc, #STACK_SIZE
+    ld a, #STACK_FILL
+stack_used_loop:
+    cpi
+    jr nz, stack_used_hit
+    jp pe, stack_used_loop
+    ld hl, #0
+    ret
+stack_used_hit:
+    inc bc
+    ld l, c
+    ld h, b
+    ret
 
 _bi_get_cpld_ver:
     ld a, (REG_FIRM)
@@ -693,32 +729,24 @@ _bi_get_cpld_ver:
     ret
 
 _bi_set_ram_bank:
-    push ix
-    ld	ix,#0
-    add	ix,sp
-    
-    ld a, 4(ix)
+    ld hl, #2
+    add hl, sp
+    ld a, (hl)
     and a, #1
     sla a
     sla a
     or a, #BCFG_RAM_NROM
     ld (REG_BNK_CFG2), a
-
-    pop ix
     ret
 
 
 _bi_set_rom_bank:
-    push ix
-    ld	ix,#0
-    add	ix,sp
-    
-    ld a, 4(ix)
+    ld hl, #2
+    add hl, sp
+    ld a, (hl)
     and a, #1
     sla a
     ld (REG_BNK_CFG2), a
-
-    pop ix
     ret
 
 _bi_ram_to_spi:
@@ -856,7 +884,7 @@ start_game_code:
     ld (REG_CFG), a
     ld a, #0
     ld (REG_KEY), a
-    ld sp, #0xDFF0
+    ld sp, #STACK_TOP
     
     ;ld a, (0xc800)
     ld a, #~(128 | 64 | 16 | 4)
@@ -1003,6 +1031,7 @@ _bi_usb_to_rom:
     ret
 
 
+.area _INITIALIZER
 bi_usb_to_rom_code:
 ;unlock bypass
     ld a, #0xaa
@@ -1052,3 +1081,18 @@ bi_usb_to_rom_code:
     ld hl, #0x8000
 6$:
     ret
+bi_usb_to_rom_code_end:
+.area _CODE
+
+; RAM images of the routines above. The order must match the _INITIALIZER
+; pieces above, sms_rst copies _INITIALIZER over _INITIALIZED as one block.
+.area _INITIALIZED
+_flash_erase_code:
+    .ds bi_flash_erase_code_end - bi_flash_erase_code
+_flash_probe_code:
+    .ds bi_flash_probe_code_end - bi_flash_probe_code
+_spi_to_rom_code:
+    .ds bi_spi_to_rom_code_end - bi_spi_to_rom_code
+_usb_to_rom_code:
+    .ds bi_usb_to_rom_code_end - bi_usb_to_rom_code
+.area _CODE

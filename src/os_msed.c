@@ -34,10 +34,11 @@ void bi_set_ram_bank(u8 bank) ASM_ABI;
 u8 osSelectGame(FatFullRecord *rec);
 u8 osStartGame(void);
 void osSysInfo(void);
-void osFlashInfo(void);
+static void osFlashInfo(void);
 void osSdSpeedTest(void);
 void osFlashSpeedTest(void);
-void osAbout(void);
+static void osAbout(void);
+static void osMemInfo(void);
 static void osDrawTitle(const u8 *title);
 u8 osSaveSram(void);
 void osCLeanGameSram(void);
@@ -57,14 +58,12 @@ u8 cart_3e;
 extern u8 os_ver;
 u16 joy;
 u8 bi_card_type;
-u16 ram_ptr;
 
-#define OS_RAM_SIZE 4096
-u8 os_ram[OS_RAM_SIZE];
-u8 flash_erase_code[128];
-u8 flash_probe_code[256];
-u8 spi_to_rom_code[128]; /* must match SPIROM_BUF in bios_msed.s */
-u8 usb_to_rom_code[128];
+/* osMallocRam pool: from the end of the data (ram_low) up to the stack reserve
+ * (ram_high). Allocations grow down from ram_high. */
+static u8 *ram_ptr;
+static u8 *ram_low;
+static u8 *ram_high;
 RomInfo *rom_inf;
 
 u8 osInit(void) {
@@ -76,7 +75,9 @@ u8 osInit(void) {
     bi_init();
     sysInit();
 
-    ram_ptr = OS_RAM_SIZE;
+    ram_low = (u8 *) bi_ram_end();
+    ram_high = (u8 *) bi_stack_bottom();
+    ram_ptr = ram_high;
 
     gSetFont((u8 *) 0x8000 - 1024);
 
@@ -441,19 +442,24 @@ u8 osFileMenu(FatFullRecord *rec) {
 
 void *osMallocRam(u16 size) {
 
-    if (ram_ptr < size) {
+    if ((u16) (ram_ptr - ram_low) < size) {
         guiPrintError(ERR_OUT_OF_RAM1);
         for (;;)osUsbListener();
     }
 
     ram_ptr -= size;
-    return (void *) &os_ram[ram_ptr];
+    return (void *) ram_ptr;
+}
+
+u16 osRamFree(void) {
+
+    return ram_ptr - ram_low;
 }
 
 void osReleaseRam(u16 size) {
 
     ram_ptr += size;
-    if (ram_ptr > OS_RAM_SIZE) {
+    if (ram_ptr > ram_high) {
         guiPrintError(ERR_OUT_OF_RAM2);
         for (;;)osUsbListener();
     }
@@ -465,7 +471,7 @@ u8 osMainMenu(void) {
 
     u8 selector;
     const u8 * menu_str[] = {
-        "Main Menu", "Start Game", "Device Info", "SD Read Speed", "Flash Write Speed", "About", 0
+        "Main Menu", "Start Game", "Device Info", "SD Read Speed", "Flash Write Speed", "Memory Usage", "About", 0
     };
 
 
@@ -477,7 +483,8 @@ u8 osMainMenu(void) {
         if (selector == 1)osSysInfo();
         if (selector == 2)osSdSpeedTest();
         if (selector == 3)osFlashSpeedTest();
-        if (selector == 4)osAbout();
+        if (selector == 4)osMemInfo();
+        if (selector == 5)osAbout();
         if (selector == 0xff)break;
     }
 
@@ -517,7 +524,7 @@ void osSysInfo(void) {
     y += 2;
 
     gDrawString("Max Dir Size:", x, y);
-    gAppendNum(OS_MAX_DIR_SIZE);
+    gAppendNum(fat_dir_max);
     y += 2;
 
     gDrawString("Cart Type:   ", x, y);
@@ -552,7 +559,7 @@ static void osFlashHexRow(u8 *src, u8 y) {
     }
 }
 
-void osFlashInfo(void) {
+static void osFlashInfo(void) {
 
     u8 *buf = (u8 *) osMallocRam(224);
     u8 *cfi = 0;
@@ -773,7 +780,39 @@ void osFlashSpeedTest(void) {
     sysJoyWait();
 }
 
-void osAbout(void) {
+/* RAM layout (see the RAM map in bios_msed.s) and the stack high-water mark
+ * since reset. */
+static void osMemInfo(void) {
+
+    u16 size = bi_stack_size();
+    u16 used = bi_stack_used();
+    u16 pool = ram_high - ram_low;
+
+    osDrawTitle("Memory usage");
+    gDrawString("Data:  ", 1, 3);
+    gAppendNum(ram_low - (u8 *) 0xC000);
+    gAppendString(" bytes");
+    gDrawString("Pool:  ", 1, 5);
+    gAppendNum(pool - osRamFree());
+    gAppendString(" of ");
+    gAppendNum(pool);
+    gDrawString("Dir:   ", 1, 7);
+    gAppendNum(fat_dir_max);
+    gAppendString(" entries");
+    gDrawString("Stack: ", 1, 9);
+    gAppendNum(used);
+    gAppendString(" of ");
+    gAppendNum(size);
+    if (used == size) {
+        gDrawString("Whole stack reserve used!", 1, 11);
+        gDrawString("Raise STACK_SIZE in", 1, 12);
+        gDrawString("bios_msed.s.", 1, 13);
+    }
+    gRepaint();
+    sysJoyWait();
+}
+
+static void osAbout(void) {
 
     u8 gg_cart = bi_is_gg_cart();
 
@@ -857,7 +896,7 @@ u8 osStartGame(void) {
     return 0;
 }
 
-void osSetRomCfg(u8 *name) {
+static void osSetRomCfg(u8 *name) {
 
     volatile u8 norm_size;
     volatile u8 codemasters = 1;
@@ -908,8 +947,6 @@ void osSetRomCfg(u8 *name) {
     bi_set_ram_bank(1);
     rom_inf->run_cfg = run_cfg;
     bi_set_rom_bank(1);
-
-
 }
 
 u8 osSelectGame(FatFullRecord *rec) {

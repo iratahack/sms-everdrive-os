@@ -54,6 +54,7 @@ void fat_int_to_bytes_le(u32 src, u8 *dst);
 
 extern u32 fat_sub_dir_clust;
 extern u16 fat_dir_size;
+extern u16 fat_dir_max;
 extern u32 *fat_dir;
 extern File file;
 

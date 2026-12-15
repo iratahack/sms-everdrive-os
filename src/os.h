@@ -16,6 +16,12 @@ void osUsbListener(void);
 u8 osFileMenu(FatFullRecord *rec);
 void *osMallocRam(u16 size);
 void osReleaseRam(u16 size);
+u16 osRamFree(void);
+
+/* RAM kept free for the temporary osMallocRam buffers (the largest set is the
+ * 512 byte sector plus a FatFullRecord of favorites add, about 750 bytes).
+ * fat_init gives the directory list all the pool beyond this. */
+#define OS_RAM_RESERVE 1024
 u8 osStartGame(void);
 u8 osMainMenu(void);
 
@@ -32,7 +38,6 @@ u16 osGetTime(void);
 #ifdef CART_MSED
 #define SYS_SMS
 #define FAT_SEEK_STEP 64
-#define OS_MAX_DIR_SIZE 512
 #endif
 
 #endif	/* OS_H */

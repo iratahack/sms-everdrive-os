@@ -83,9 +83,10 @@ Open it with button 2 in the root folder.
 | Item | What it does |
 |---|---|
 | Start Game | Starts the currently loaded game |
-| Device Info | First page: CPLD version, OS version, maximum directory size, cartridge type (SMS or GG) and the build date. Press a button for a second page that identifies the flash chip and shows its timing values |
+| Device Info | First page: CPLD version, OS version, maximum directory size (the number of entries a folder listing can hold, see "Memory Usage"), cartridge type (SMS or GG) and the build date. Press a button for a second page that identifies the flash chip and shows its timing values |
 | SD Read Speed | Reads 256 KB sequentially and 64 KB in single sectors, and shows the speeds |
 | Flash Write Speed | Asks for confirmation, then erases the 64 KB flash block at `0x10000` and writes the first 128 sectors from the card into it, and shows the speed. It destroys a loaded game that is larger than 64 KB |
+| Memory Usage | RAM use: the size of the static data, how much of the allocation pool is in use, the directory capacity (entries), and the stack high-water mark since reset against the stack reserve (`STACK_SIZE` in `src/bios_msed.s`). Useful after trying the deepest menus, to see how close the stack came to its limit |
 | About | Version and credits, and the controls |
 
 ### Saves

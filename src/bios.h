@@ -32,6 +32,10 @@ u8 bi_usb_rd_byte(void) ASM_ABI;
 void bi_usb_wr_byte(u8 dat) ASM_ABI;
 
 u8 bi_is_gg_cart(void) ASM_ABI;
+u16 bi_ram_end(void) ASM_ABI;
+u16 bi_stack_bottom(void) ASM_ABI;
+u16 bi_stack_size(void) ASM_ABI;
+u16 bi_stack_used(void) ASM_ABI;
 //******************************************************************************
 
 #endif	/* BIOS_H */

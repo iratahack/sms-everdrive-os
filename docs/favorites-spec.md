@@ -18,11 +18,11 @@ is copied. Directory listings are not changed in any way (no colour, no marker).
 - **Short-name collision bug.** `fat_make_record` builds the 8.3 name as the first 4 characters + `~` + `idx`, with `idx = fat_dir_size` of whichever directory is loaded, not the target one. Two names in `/FAVORITE` with the same first 4 characters can get the same short name. This must be fixed first. The same bug can already affect `/SAVE` today.
 - **The shared `File file` is global**, and a file is either open for read or for write.
 - `fat_make_record` allocates the clusters but does **not** clean them for a file. Write the whole 512-byte sector, zero-padded.
-- **RAM (measured from `MSOS.map`, 2025-12-15 build):** the Z80 has 8 KB at `0xC000-0xDFFF`, and `sms_rst` puts the stack at `0xDFF0`.
-  - **Static data** (`_DATA`) is 6,922 bytes, ending at `0xDB0A`. That leaves **1,254 bytes for the stack**. Anything added to `_DATA` comes out of this.
-  - **`os_ram`** (4,096 bytes, part of `_DATA`): `fat_dat` 512 + `fat_tab` 512 + `fat_dir` 2,048 = 3,072 permanent, so **1,024 bytes** are left for `osMallocRam`. The browser's `FatFullRecord` (229 bytes, allocated in `guiDrawBrowser`) is the only regular user.
-  - This design needs one transient 512-byte buffer and one `FatFullRecord` (741 bytes together) from `os_ram`, which fits in 1,024 but not alongside anything else large. Do not allocate both while `guiDrawBrowser`'s record is held.
-  - Static additions: `br_path[256]` and `os_fav_src` (13 bytes), about 270 bytes, which leaves about 980 bytes of stack. **The worst-case stack depth has not been measured** (see open questions).
+- **RAM:** the Z80 has 8 KB at `0xC000-0xDFFF`. Since this spec was written, the fixed 4 KB `os_ram[]` array was replaced: the `osMallocRam` pool now runs from the end of the static data (`bi_ram_end()`) up to a stack reserve of `STACK_SIZE` (512) bytes below the stack top `0xDFF0`. See "RAM map" in `CLAUDE.md`.
+  - **Current numbers (26,336-byte build):** static data is 2,882 bytes (ending at `0xCB42`), the pool is 4,782 bytes, and the stack reserve is 512 bytes. `fat_dat` 512 + `fat_tab` 512 + `fat_dir` (`fat_dir_max` x 4 = 2,732 bytes) are permanent, and `OS_RAM_RESERVE` (1,024 bytes) is kept for temporary buffers.
+  - This design needs one transient 512-byte buffer and one `FatFullRecord` (741 bytes together) from the pool, which fits the 1,024-byte reserve but not alongside anything else large. Do not allocate both while `guiDrawBrowser`'s record is held.
+  - Static additions: `br_path[256]` and `os_fav_src` (13 bytes), about 270 bytes.
+  - **Measured stack depth:** the deepest use seen so far is 212 bytes (main menu > Memory Usage shows it). Not every path has been exercised.
 - Joypad buttons are all taken, so everything goes through the file menu.
 
 ## Shortcut file
@@ -77,7 +77,7 @@ Test on a 512-byte-cluster card first (the known compiler-bug case).
   2. Build the sector in an `osMallocRam(512)` buffer: `br_path`, `/` (unless `br_path` is `/`), `rec->name`, `\n`, and zero padding. Refuse with "Path too long" if it does not fit in 255 characters.
   3. `fat_open_file_by_name("/FAVORITE/<name>.fav", tmp, 1)` creates the one-sector file. **If it returns `FAT_ERR_PATH_NOT_EXIST`, `/FAVORITE` is missing:** create it with `fat_make_dir(tmp, "/FAVORITE")` and repeat the call. This is the same lazy pattern `osSaveSram` uses for `/SAVE` (`os_msed.c`, around line 795). Then `fat_write_file(buf, 1)`, then set the byte size to the text length.
 - **Remove:** `fat_delete` on the shortcut found as described under "Which label?".
-- The folder holds up to `OS_MAX_DIR_SIZE` (512) entries. Beyond that the listing is cut off, so Add refuses when the folder is full (a failed create is enough).
+- The folder holds up to `fat_dir_max` entries (683 with the current RAM map; it was a fixed `OS_MAX_DIR_SIZE` of 512 when this spec was written). Beyond that the listing is cut off, so Add refuses when the folder is full (a failed create is enough).
 - On any SD error: `guiPrintError`. A half-created shortcut (record written, sector not) has no path, so it is shown as "Broken shortcut" and can be removed.
 
 ### 2. Opening a shortcut
@@ -116,10 +116,10 @@ Any marker or colour in listings, favorites of folders, sorting, re-linking brok
 - Remove: check on a PC that the entries are gone, the clusters are freed, and `fsck.vfat` shows no errors (apart from a free-count mismatch, which is expected).
 - Add and remove at a directory-sector boundary (the 16th entry), and with a name long enough to need many LFN entries. Deep paths (over 255 characters): navigation works and the menu item is hidden.
 - FAT32 card with 512-byte clusters (the known compiler-bug case) and with 4 KB clusters.
-- Re-check launch speed, and that the build still fits (21.3 KB of 31.7 KB used now).
+- Re-check launch speed, and that the build still fits (26.3 KB of 31.7 KB used now).
 
 ## Open questions
-1. **Worst-case stack depth.** About 980 bytes of stack remain after this feature. The deepest call chain (`main` → `browser` → `osFileMenu` → `osShortcutOpen` → `osRomMenu` → `osSelectGame` → `fat_read` → `diskReadToRam`, plus the local arrays in the menus) has not been measured. Before implementing, fill the stack area with a pattern at boot, use every menu, and read how much of it was overwritten. If it is too tight, shrink `br_path` to 128 bytes or shorten `gfx_buff` use.
+1. **Worst-case stack depth.** Measured with the stack watermark (`sms_rst` fills the stack reserve with `0xAA`; main menu > "Memory Usage" reports the deepest use): 212 bytes so far, against a 512-byte reserve. Before relying on that, exercise the remaining paths (favorites add and remove in a deep folder, opening a shortcut, Hex View, Update OS up to the confirmation, a game write from a 512-byte-cluster card) and re-read it. If it grows, raise `STACK_SIZE` (this shrinks the directory capacity) or shorten `br_path`.
 
 ## Decisions
 - "Remove from favorites" has **no confirmation**. It deletes the shortcut immediately.
@@ -133,5 +133,5 @@ Implemented in `src/fat.c`, `src/str.c`, `src/browser.c`, `src/sys_sms.c` and `s
 - `browser.c`: `br_path` / `br_path_valid` track the current directory. After a reload the selector is clamped to the new list length (needed after a Remove).
 - `sys_sms.c`: a trailing `.fav` is cut from displayed names. The page counter shows `1 of 1` for an empty folder.
 - `os_msed.c`: `fav_parse_path`, `fav_state`, `fav_add`, `fav_remove`, `osShortcutOpen`, the new last item of `osRomMenu`, and the `.fav` branch in `osFileMenu`. The shortcut file name limit is 203 characters for the game name (`name.fav` must fit the 207 characters kept by `fat_get_full_record`).
-- Not done: measuring the worst-case stack depth on a running build (about 982 bytes of stack are left), a real-card test, and switching the folder back to `Favorites`.
+- Not done: a complete worst-case stack measurement (212 bytes so far, see "Open questions"), a real-card test, and switching the folder back to `Favorites`.
 - Testing in Emulicious needs a patched jar: the stock card model (`FAT1632`) cannot create long-named folders in the root or delete files. The patch keeps written sectors in a sparse overlay and fixes both.

@@ -34,6 +34,7 @@ u8 fat_cluster_size_pow;
 u32 fat_first_free_clust;
 u32 fat_sub_dir_clust;
 u16 fat_dir_size;
+u16 fat_dir_max;
 
 u8 *fat_dat;
 u8 *fat_tab;
@@ -69,7 +70,8 @@ u8 fat_init(void) {
     u8 resp;
     fat_dat = (u8 *) osMallocRam(512);
     fat_tab = (u8 *) osMallocRam(512);
-    fat_dir = (u32 *) osMallocRam(OS_MAX_DIR_SIZE * 4);
+    fat_dir_max = (osRamFree() - OS_RAM_RESERVE) / 4;
+    fat_dir = (u32 *) osMallocRam(fat_dir_max * 4);
 
     fat_dat_sector = 0xFFFFFFFFUL;
     fat_tab_sector = 0xFFFFFFFFUL;
@@ -234,7 +236,7 @@ u8 fat_load_dir(u32 entry) {
 
                 fat_dir_size++;
                 lfn_record = 0;
-                if (fat_dir_size == OS_MAX_DIR_SIZE)return 0;
+                if (fat_dir_size == fat_dir_max)return 0;
             }
 
             sector++;
@@ -986,7 +988,7 @@ u8 fat_make_hdr(u8 *name, u8 rec_idx, u8 attrib, u32 entry, u32 size) {
 
     for (i = 0; i < 11; i++)*ptr++ = name[i];
     *ptr++ = attrib;
-    for (i = 0; i < 8; i++)ptr++;
+    ptr += 8;
 
     *ptr++ = (entry >> 16) & 0xff;
     *ptr++ = (entry >> 24) & 0xff;
