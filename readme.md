@@ -8,18 +8,18 @@ The code in `src/` is the menu and file-browser OS that runs on the Master Everd
 Building
 --------
 
-You need the [SDCC](https://sdcc.sourceforge.net/) Z80 compiler. SDCC 4.6.0 is what the Makefile expects, and it must be unpacked in `src/sdcc-4.6.0/` (about 275 MB, not tracked by git, so do not `git add` it). If SDCC is somewhere else, change `HOME_Z80` at the top of `src/Makefile`, or pass it on the command line.
+You need the [SDCC](https://sdcc.sourceforge.net/) Z80 compiler. SDCC 4.6.0 is what the Makefile expects, and it must be unpacked in `src/sdcc-4.6.0/` (about 275 MB, not tracked by git, so do not `git add` it). If SDCC is somewhere else, change `HOME_Z80` at the top of `src/Makefile`, or pass it on the command line (`make HOME_Z80=<sdcc>/bin`).
 
     cd src
-    make make_sms
+    make
 
-This produces `src/MSOS.SMS`, a 32 KB image (the 31,744-byte program followed by the 1 KB `font_sms.bin`). To install a build on a cartridge, **rename `MSOS.SMS` to `MSOS.mso`** (any name ending in `.mso` works) before copying it to the SD card. The browser only offers "Update OS" for files with the `.mso` extension; an `.SMS` file is treated as a game. Then open the file in the browser and choose "Update OS" (see the warning below).
+This produces `src/iratahack.mso`, a 32 KB image (the program with the 1 KB `font_sms.bin` embedded). To install a build on a cartridge, copy it to the SD card (any name ending in `.mso` works). The browser only offers "Update OS" for files with the `.mso` extension. Then open the file in the browser and choose "Update OS" (see the warning below).
 
-Remove the build products with `make clean_sms`. This deletes all `*.rel`, `*.sym`, `*.asm`, `*.lst` and `*.o` files in `src/`, so copy any listing you want to keep first. There are no tests.
+Remove the build products with `make clean`. This deletes all build outputs in `src/` (`*.rel`, `*.sym`, `*.asm`, `*.lst`, `*.o`, `*.ihx`, `*.smx`, `*.mso`, `*.lk`, `*.noi`, `*.map`), so copy any listing you want to keep first. There are no tests.
 
 Notes:
 
-- **Other SDCC versions.** SDCC 4.2.0 and 3.3 (the original toolchain) also build it. For 3.3 use `make make_sms HOME_Z80=<sdcc33>/bin CC_Z80="<sdcc33>/bin/sdcc -mz80 --xram-loc 0xc000"`.
+- **Other SDCC versions.** Only SDCC 4.6.0 is tested with the current Makefile (it uses `.incbin` for the font). Earlier versions (4.2.0, 3.3) built the older Makefile; for 3.3 you would also need `CFLAGS="-mz80"` and an assembler that supports `.incbin`.
 - **Compiler flags matter.** They change the code for the whole OS. After changing them, launch a real game from a card with 512-byte clusters before trusting the build.
 - **Do not flash an unproven build.** "Update OS" copies the new OS over the old one without verifying it. A broken build can leave the cartridge unusable. Run a new build in an emulator first, and know how to revert (next item).
 - **Reverting to the original firmware.** Hold **A + B + Right** to revert the cartridge to the original firmware. Use this if a build of this OS does not work.
@@ -68,7 +68,7 @@ The menu depends on the type of the selected file.
 | Item | What it does |
 |---|---|
 | Cancel | Closes the menu |
-| Update OS | Installs a new OS. The file must have the `.mso` extension (rename a built `MSOS.SMS` to `MSOS.mso`), be exactly 32 KB and contain the `EDOS` marker. **Do not turn the system off while it runs, and see the warning under "Building"** |
+| Update OS | Installs a new OS. The file must have the `.mso` extension (a build produces `iratahack.mso`), be exactly 32 KB and contain the `EDOS` marker. **Do not turn the system off while it runs, and see the warning under "Building"** |
 
 **Other files**
 

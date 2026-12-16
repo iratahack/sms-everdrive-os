@@ -79,7 +79,7 @@ u8 osInit(void) {
     ram_high = (u8 *) bi_stack_bottom();
     ram_ptr = ram_high;
 
-    gSetFont((u8 *) 0x8000 - 1024);
+    gSetFont(font_sms);
 
     gCleanScreen();
     gDrawStringCx("OS init...", 12);

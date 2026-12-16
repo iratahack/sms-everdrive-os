@@ -203,12 +203,12 @@ u16 sysJoyRead(void) {
     return joy;
 }
 
-void gSetFont(u8 *ptr) {
+void gSetFont(const u8 *ptr) {
 
     u8 buff[64];
     u16 i;
     u8 u;
-    u8 *ptr2;
+    const u8 *ptr2;
 
     g_set_vdp_reg(VDP_REG_MODE2, 0);
 

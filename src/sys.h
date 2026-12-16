@@ -24,7 +24,8 @@ u16 sysJoyRead(void);
 
 void gVsync(void) ASM_ABI;
 u8 sysVdpStatus(void) ASM_ABI;
-void gSetFont(u8 *ptr);
+extern const u8 font_sms[];
+void gSetFont(const u8 *ptr);
 void gRepaint(void) ASM_ABI;
 
 void gCleanScreen(void);
