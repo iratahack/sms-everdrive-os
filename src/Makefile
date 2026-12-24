@@ -1,8 +1,7 @@
-HOME_Z80 ?= sdcc-4.6.0/bin
-CC = $(HOME_Z80)/sdcc
-AS = $(HOME_Z80)/sdasz80
+CC = sdcc
+AS = sdasz80
 LD = $(CC)
-MAKEBIN = $(HOME_Z80)/makebin
+MAKEBIN = makebin
 
 CFLAGS ?= -mz80 --opt-code-speed
 ASFLAGS = -l
